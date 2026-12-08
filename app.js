@@ -92,16 +92,19 @@ function colourFor(name) {
 /* ---------- logos and card faces ---------- */
 function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
 // Which website to take the logo from: the card's website, a web link in the code, or a guess from the name
-function logoDomain(c) {
-  if (c.logoOff) return '';
+function logoDomains(c) {
+  if (c.logoOff) return [];
   const fromUrl = hostOf(c.site) || (/^https?:/i.test(c.text) ? hostOf(c.text) : '');
-  if (fromUrl) return fromUrl;
+  if (fromUrl) return [fromUrl];
   const slug = (c.name || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
-  return slug.length >= 3 ? slug + '.com' : '';
+  if (slug.length < 3) return [];
+  // Guess: the shop's .com site, then the local country's site (e.g. .lv on a Latvian phone)
+  const cc = ((navigator.language || '').split('-')[1] || '').toLowerCase();
+  return [slug + '.com'].concat(/^[a-z]{2}$/.test(cc) && cc !== 'us' ? [slug + '.' + (cc === 'gb' ? 'co.uk' : cc)] : []);
 }
-function logoSrcs(d) {
-  return d ? ['https://www.google.com/s2/favicons?domain=' + encodeURIComponent(d) + '&sz=256',
-              'https://icons.duckduckgo.com/ip3/' + encodeURIComponent(d) + '.ico'] : [];
+function logoSrcs(ds) {
+  return ds.map((d) => 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(d) + '&sz=256')
+    .concat(ds.length ? ['https://icons.duckduckgo.com/ip3/' + encodeURIComponent(ds[0]) + '.ico'] : []);
 }
 // Try each logo source in turn; tiny or missing images fall back to the shop's first letter
 function wireLogos(root) {
@@ -122,7 +125,7 @@ function lastDigits(c) {
 const okColour = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
 function faceHTML(c, tag) {
   const letter = esc((c.name || '?').trim().charAt(0).toUpperCase());
-  const srcs = logoSrcs(logoDomain(c));
+  const srcs = logoSrcs(logoDomains(c));
   const logo = srcs.length ? `<img alt="${letter}" data-srcs='${esc(JSON.stringify(srcs))}' referrerpolicy="no-referrer">` : letter;
   const photo = c.photo && /^data:image\/(jpeg|png|webp);base64,/.test(c.photo);
   const style = `--c:${okColour(c.color) ? c.color : '#2d2d2d'}` + (photo ? `;--img:url('${c.photo}')` : '');
