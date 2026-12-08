@@ -191,53 +191,132 @@ function render() {
   $('empty').classList.toggle('hidden', cards.length > 0);
   $('search').classList.toggle('hidden', cards.length < 4);
   $('stack').innerHTML = list.length
-    ? `<div class="stage">${list.map((c, i) => `<div class="slot" style="z-index:${i + 1}">${faceHTML(c, 'button')}</div>`).join('')}</div><div class="runway"></div>`
+    ? `<div class="stage">${list.map((c, i) => `<div class="slot" style="z-index:${i + 1}">${faceHTML(c, 'button')}<span class="shade"></span></div>`).join('')}</div><div class="runway"></div>`
     : (cards.length ? '<p class="note">No cards match.</p>' : '');
   wireLogos($('stack'));
   layoutWave();
 }
-$('stack').addEventListener('click', (e) => { const b = e.target.closest('.face'); if (b) show(b.dataset.id); });
+$('stack').addEventListener('click', (e) => {
+  if (!$('stack').classList.contains('grid')) return;          // the wave handles its own taps
+  const b = e.target.closest('.face'); if (b) show(b.dataset.id);
+});
 $('search').addEventListener('input', render);
 
-/* ---------- wave scrolling ----------
-   Cards rest in a pile at the top and a pile below. Pulling the page moves a "focus" through
-   the list: the card at the focus opens fully, its neighbours half open, and as you keep
-   pulling it folds into the top pile while the next one opens, like a wave. */
-const STEP = 120;                       // pixels of scrolling per card
-let waveQueued = false, wave = null;
-const snaps = document.createElement('div'); snaps.id = 'snaps'; document.body.appendChild(snaps);
+/* ---------- wave browsing with its own touch physics ----------
+   The cards live on a fixed stage. Your finger moves a "focus" through the list: the card at the
+   focus opens fully, its neighbours half open, the rest rest in a pile above and a looser pile below.
+   Letting go keeps the momentum, then springs onto the nearest card. Pulling past either end is
+   elastic: at the top it fans every card out so you can see them all, then springs back.
+   Tap a card to bring it forward; tap the front card to open it. Only transforms move, so it stays smooth. */
+const STEP = 110;                        // finger travel (px) per card
+const W8 = { k: 210, c: 27 };           // spring stiffness and damping
+let wave = null, raf = 0;
 function layoutWave() {
-  const st = $('stack'), stage = st.querySelector('.stage'), run = st.querySelector('.runway');
+  const st = $('stack'), stage = st.querySelector('.stage');
   const grid = st.classList.contains('grid');
-  document.documentElement.classList.toggle('wavesnap', !grid && !!stage);
-  if (!stage || grid) { wave = null; snaps.innerHTML = ''; if (stage) stage.querySelectorAll('.slot').forEach((sl) => { sl.style.transform = ''; sl.firstElementChild.style.filter = ''; }); return; }
+  if (!stage || grid) {
+    wave = null; cancelAnimationFrame(raf);
+    if (stage) { stage.style.height = ''; stage.querySelectorAll('.slot').forEach((sl) => { sl.style.transform = ''; sl.style.visibility = ''; sl.style.setProperty('--sh', 0); }); }
+    return;
+  }
   const slots = [...stage.children], n = slots.length;
-  const top = parseFloat(getComputedStyle(stage).top) || 0;
-  run.style.height = Math.max(0, n - 1) * STEP + 'px';
-  const start = st.getBoundingClientRect().top + scrollY - top;   // where the pile sticks to the top
-  wave = { slots, n, start, cardH: slots[0].offsetHeight };
-  snaps.innerHTML = '<i style="top:0"></i>' + slots.map((_, i) => `<i style="top:${Math.round(start + i * STEP)}px"></i>`).join('');
-  positionWave();
+  const top = stage.getBoundingClientRect().top + scrollY;
+  stage.style.height = Math.max(320, innerHeight - top - 120) + 'px';
+  const keep = wave && wave.n === n ? wave.p : 0;
+  wave = { slots, n, p: Math.min(keep, n - 1), v: 0, target: null, cardH: slots[0].offsetHeight, stageH: stage.offsetHeight };
+  draw();
 }
-function positionWave() {
-  waveQueued = false;
+function draw() {
   if (!wave) return;
-  const { slots, n, start, cardH } = wave;
-  const f = Math.min(n - 1, Math.max(0, (scrollY - start) / STEP));
-  const OPEN = cardH + 14, TOP = 9, BELOW = Math.round(cardH * 0.3), W = 0.55;
-  // spacing after card j, given how far it is from the focus
+  const { slots, n, p, cardH, stageH } = wave;
+  const OPEN = cardH + 14, TOP = 10, W = 0.5;
+  const over = p < 0 ? -p : 0;                                  // pulled past the top: fan out
+  const BELOW = Math.round(cardH * 0.3 * (1 + over * 1.6));
+  const f = Math.min(n - 1, Math.max(0, p));
   const gap = (d) => { const base = d < 0 ? (d > -6 ? TOP : 0) : BELOW; return base + (OPEN - base) * Math.exp(-(d * d) / W); };
   const raw = [0];
   for (let j = 0; j < n - 1; j++) raw.push(raw[j] + gap(j - f));
   const k = Math.floor(f), t = f - k, yF = raw[k] + t * ((raw[k + 1] ?? raw[k]) - raw[k]);
-  const shift = Math.min(f, 5) * TOP - yF;
-  slots.forEach((sl, i) => {
-    const depth = Math.max(0, Math.min(5, f - i));          // how deep in the top pile
-    sl.style.transform = `translate3d(0,${Math.max(Math.max(0, Math.min(f, 5) - (f - i)) * TOP, raw[i] + shift).toFixed(1)}px,0) scale(${(1 - depth * 0.025).toFixed(3)})`;
-    sl.firstElementChild.style.filter = depth > 0.05 ? `brightness(${(1 - depth * 0.07).toFixed(3)})` : '';
+  // past the ends the whole stack follows the finger elastically
+  const elastic = p < 0 ? -p * STEP * 0.9 : p > n - 1 ? -(p - (n - 1)) * STEP * 0.9 : 0;
+  const shift = Math.min(f, 5) * TOP - yF + elastic;
+  for (let i = 0; i < n; i++) {
+    const depth = Math.max(0, Math.min(5, f - i));
+    const pileY = Math.max(0, Math.min(f, 5) - (f - i)) * TOP;
+    const y = Math.max(pileY + Math.min(0, elastic), raw[i] + shift);
+    const sl = slots[i];
+    sl.style.transform = `translate3d(0,${y.toFixed(1)}px,0) scale(${(1 - depth * 0.025).toFixed(4)})`;
+    sl.style.setProperty('--sh', (depth * 0.07).toFixed(3));
+    sl.style.visibility = y > stageH + 140 ? 'hidden' : '';
+  }
+}
+function settleTo(idx, v0) {
+  if (!wave) return;
+  wave.target = Math.max(0, Math.min(wave.n - 1, idx)); wave.v = v0 || 0;
+  let last = performance.now();
+  cancelAnimationFrame(raf);
+  const step = (now) => {
+    if (!wave) return;
+    const dt = Math.min(0.032, Math.max(0.001, (now - last) / 1000)); last = now;
+    const a = W8.k * (wave.target - wave.p) - W8.c * wave.v;
+    wave.v += a * dt; wave.p += wave.v * dt;
+    draw();
+    if (Math.abs(wave.target - wave.p) < 0.001 && Math.abs(wave.v) < 0.01) { wave.p = wave.target; wave.v = 0; draw(); return; }
+    raf = requestAnimationFrame(step);
+  };
+  raf = requestAnimationFrame(step);
+}
+{
+  let drag = null;
+  const stageEl = () => $('stack').querySelector('.stage');
+  $('stack').addEventListener('pointerdown', (e) => {
+    if (!wave || !e.target.closest('.stage')) return;
+    cancelAnimationFrame(raf);
+    drag = { y0: e.clientY, p0: wave.p, hist: [[performance.now(), wave.p]], id: e.pointerId, moved: false, target: e.target };
+  });
+  addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id || !wave) return;
+    const dy = e.clientY - drag.y0;
+    if (!drag.moved && Math.abs(dy) > 6) { drag.moved = true; try { stageEl().setPointerCapture(e.pointerId); } catch (x) {} }
+    if (!drag.moved) return;
+    let p = drag.p0 - dy / STEP;
+    // resistance past the ends
+    if (p < 0) p = -(1 - 1 / (1 - p * 0.9)) * 1.6;
+    else if (p > wave.n - 1) { const o = p - (wave.n - 1); p = wave.n - 1 + (1 - 1 / (1 + o * 0.9)) * 1.6; }
+    wave.p = p; draw();
+    drag.hist.push([performance.now(), p]); if (drag.hist.length > 6) drag.hist.shift();
+  });
+  const up = (e) => {
+    if (!drag || e.pointerId !== drag.id || !wave) return;
+    const g = drag; drag = null;
+    if (!g.moved) {
+      // a tap: bring that card forward, or open it if it is already in front
+      const face = g.target.closest && g.target.closest('.face');
+      if (!face) return settleTo(Math.round(wave.p));
+      const i = wave.slots.indexOf(face.parentElement);
+      if (i === Math.round(Math.max(0, Math.min(wave.n - 1, wave.p)))) show(face.dataset.id); else settleTo(i);
+      return;
+    }
+    const [t0, p0] = g.hist[0], [t1, p1] = g.hist[g.hist.length - 1];
+    const v = t1 > t0 ? (p1 - p0) / ((t1 - t0) / 1000) : 0;     // cards per second
+    const vv = Math.max(-14, Math.min(14, v));
+    settleTo(Math.round(wave.p + vv * 0.16), vv);
+  };
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.id) { drag = null; if (wave) settleTo(Math.round(wave.p)); } });
+  // mouse wheel / trackpad
+  let wheelT;
+  $('stack').addEventListener('wheel', (e) => {
+    if (!wave) return; e.preventDefault(); cancelAnimationFrame(raf);
+    wave.p = Math.max(-0.6, Math.min(wave.n - 0.4, wave.p + e.deltaY / STEP)); draw();
+    clearTimeout(wheelT); wheelT = setTimeout(() => settleTo(Math.round(wave.p)), 140);
+  }, { passive: false });
+  $('stack').addEventListener('keydown', (e) => {
+    if (!wave) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); settleTo(Math.round(wave.p) + 1); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); settleTo(Math.round(wave.p) - 1); }
   });
 }
-addEventListener('scroll', () => { if (!waveQueued) { waveQueued = true; requestAnimationFrame(positionWave); } }, { passive: true });
 addEventListener('resize', () => requestAnimationFrame(layoutWave));
 const VIEWKEY = 'cardwallet.view';
 function setView(grid) {
