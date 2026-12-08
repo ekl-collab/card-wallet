@@ -136,6 +136,16 @@ function lastDigits(c) {
   return t.length > 8 ? '•••• ' + t.slice(-4) : t;
 }
 const okColour = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
+// Touch up photos added before the automatic touch-up existed, once
+const enhBusy = new Set();
+function queueEnhance(c) {
+  if (!window.CardPhoto || !CardPhoto.enhancePhoto || enhBusy.has(c.photo)) return;
+  const src = c.photo; enhBusy.add(src);
+  CardPhoto.enhancePhoto(src).then((out) => {
+    for (const x of [...cards, draft].filter(Boolean)) if (x.photo === src) { x.photo = out.photo; x.photoBg = out.bg; x.photoEnh = 1; }
+    save(); render(); if (draft && draft.photo === out.photo) updateFace();
+  }).catch(() => {}).finally(() => enhBusy.delete(src));
+}
 // Make the vertical and horizontal versions of a photo logo once, then redraw
 const orientBusy = new Set();
 function queueOrient(c) {
@@ -152,7 +162,11 @@ function faceHTML(c, tag) {
   const photo = okImg(c.photo, 'jpeg|png|webp') && c.photoFace !== false;
   const cut = okImg(c.logoImg, 'png') && !photo;
   let top;
-  if (cut) {
+  if (photo) {
+    // The photo already shows the real logo: no square, no name on top
+    top = '';
+    if (!c.photoEnh) queueEnhance(c);
+  } else if (cut) {
     // Logo cut from the photo of the real card, sitting straight on the card colour like the original
     const src = look === 'small' ? (okImg(c.logoV, 'png') ? c.logoV : c.logoImg) : (okImg(c.logoH, 'png') ? c.logoH : c.logoImg);
     if (!c.logoV || !c.logoH) queueOrient(c);
@@ -166,7 +180,7 @@ function faceHTML(c, tag) {
   return `<${tag || 'div'} class="face${photo ? ' photo' : ''}${cut ? ' cut' : ''}" style="${style}"${tag === 'button' ? ` data-id="${esc(c.id)}" aria-label="${esc(c.name)}"` : ''}>
     ${c.fav ? '<span class="fav">Opens first</span>' : ''}
     ${top}
-    <div class="bot"><div><div class="cat">${cut ? esc(c.name) : esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
+    <div class="bot"><div><div class="cat">${cut || photo ? esc(c.name) : esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
     <div class="num">${esc(lastDigits(c))}</div></div></${tag || 'div'}>`;
 }
 
@@ -499,7 +513,7 @@ async function applyCardPhoto(file, framed) {
     const a = await CardPhoto.analyse(url, framed);
     if (draft !== d) return;
     if (!d.photo) d.colorBefore = d.color;
-    Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, logoV: '', logoH: '', photoFace: false });
+    Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, logoV: '', logoH: '', photoFace: false, photoEnh: 1 });
     $('photoState').textContent = 'Done. Check the logo below.';
   } catch (e) { $('photoState').textContent = 'Could not read that photo.'; }
   finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); }
@@ -535,7 +549,7 @@ $('shutter').addEventListener('click', () => {
   applyCardPhoto(cv.toDataURL('image/jpeg', 0.9), true);
 });
 $('facePhotoDel').addEventListener('click', () => {
-  ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'logoV', 'logoH', 'photoFace'].forEach((k) => delete draft[k]);
+  ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'logoV', 'logoH', 'photoFace', 'photoEnh'].forEach((k) => delete draft[k]);
   if (draft.colorBefore) draft.color = draft.colorBefore; delete draft.colorBefore;
   $('photoState').textContent = ''; swatches(); updateFace(); showCropper();
 });

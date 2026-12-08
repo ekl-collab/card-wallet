@@ -48,8 +48,75 @@
     const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
     // Only trust it if it found a card-sized block that isn't the whole photo
     if (bw * bh < sw * sh * 0.2 || (bw > sw * 0.97 && bh > sh * 0.97)) return { x: 0, y: 0, w: iw, h: ih };
-    const k = iw / sw, inset = 1;
+    const k = iw / sw, inset = 2;
     return { x: (x0 + inset) * k, y: (y0 + inset) * k, w: (bw - 2 * inset) * k, h: (bh - 2 * inset) * k };
+  }
+
+  /* Touch-up so every card photo looks clean and similar:
+     1. removes specks, dust and small scratches (pixels far from their neighbours' median)
+     2. evens out exposure (stretches the darkest and brightest 0.5% to full range)
+     3. corrects colour casts from room light (partial grey-world white balance)
+     4. softens glare, adds gentle contrast and a little colour
+     5. sharpens slightly */
+  function enhance(cv) {
+    const w = cv.width, h = cv.height, g = cv.getContext('2d', { willReadFrequently: true });
+    const im = g.getImageData(0, 0, w, h), d = im.data, src = new Uint8ClampedArray(d);
+    const L = new Float32Array(w * h);
+    for (let i = 0, p = 0; p < w * h; p++, i += 4) L[p] = 0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2];
+    // 1. despeckle
+    const nb = new Array(9);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const p = y * w + x; let k = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) nb[k++] = L[p + dy * w + dx];
+      const med = nb.slice().sort((a, b) => a - b)[4];
+      if (Math.abs(L[p] - med) > 22) {
+        let r = 0, gg = 0, b = 0, n = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const q = p + dy * w + dx; if (q === p || Math.abs(L[q] - med) > 20) continue;
+          r += src[q * 4]; gg += src[q * 4 + 1]; b += src[q * 4 + 2]; n++;
+        }
+        if (n) { d[p * 4] = r / n; d[p * 4 + 1] = gg / n; d[p * 4 + 2] = b / n; }
+      }
+    }
+    // 2 + 3. levels and white balance
+    // white balance only from near-white, near-grey pixels (a single-colour card must keep its colour)
+    const hist = new Uint32Array(256); let sr = 0, sg = 0, sb = 0, nw = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], gg = d[i + 1], b = d[i + 2], l = 0.299 * r + 0.587 * gg + 0.114 * b;
+      hist[Math.round(l)]++;
+      if (l > 150 && Math.max(r, gg, b) - Math.min(r, gg, b) < 40) { sr += r; sg += gg; sb += b; nw++; }
+    }
+    const total = w * h; let acc = 0, lo = 0, hi = 255;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > total * 0.005) { lo = v; break; } }
+    acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > total * 0.005) { hi = v; break; } }
+    lo = Math.min(lo, 16); hi = Math.max(hi, 215);
+    const avg = (sr + sg + sb) / 3;
+    const wb = nw > total * 0.004 ? [sr, sg, sb].map((c) => Math.min(1.15, Math.max(0.87, Math.pow(avg / Math.max(1, c), 0.6)))) : [1, 1, 1];
+    const sat = 1.08;
+    for (let i = 0; i < d.length; i += 4) {
+      let r = d[i] * wb[0], gg = d[i + 1] * wb[1], b = d[i + 2] * wb[2];
+      // levels, applied gently so dark cards keep their colour
+      const lv = (v) => 0.4 * (v / 255) + 0.6 * ((v - lo) / (hi - lo));
+      r = lv(r); gg = lv(gg); b = lv(b);
+      // 4. gentle S-curve, glare roll-off, saturation
+      const tone = (v) => { v = Math.min(1.2, Math.max(0, v)); if (v > 0.88) v = 0.88 + (v - 0.88) * 0.45; return v + 0.06 * Math.sin(2 * Math.PI * v) * (v < 1 ? 1 : 0); };
+      r = tone(r); gg = tone(gg); b = tone(b);
+      const l = 0.299 * r + 0.587 * gg + 0.114 * b;
+      d[i] = 255 * (l + (r - l) * sat); d[i + 1] = 255 * (l + (gg - l) * sat); d[i + 2] = 255 * (l + (b - l) * sat);
+    }
+    g.putImageData(im, 0, 0);
+    // 5. sharpen: unsharp mask with a small blur
+    const blur = document.createElement('canvas'); blur.width = w; blur.height = h;
+    const bg = blur.getContext('2d', { willReadFrequently: true }); bg.filter = 'blur(1.2px)'; bg.drawImage(cv, 0, 0);
+    const bd = bg.getImageData(0, 0, w, h).data, im2 = g.getImageData(0, 0, w, h), d2 = im2.data;
+    if (bd[0] !== undefined) for (let i = 0; i < d2.length; i += 4) for (let c = 0; c < 3; c++) d2[i + c] = d2[i + c] + 0.55 * (d2[i + c] - bd[i + c]);
+    g.putImageData(im2, 0, 0);
+    return cv;
+  }
+  async function enhancePhoto(src) {
+    const cv = enhance(toCardCanvas(await loadImage(src), false));
+    const bg = palette(cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data)[0].slice(0, 3);
+    return { photo: cv.toDataURL('image/jpeg', 0.8), bg: hex(bg) };
   }
 
   // Most common colours (coarse buckets), ignoring a thin border
@@ -130,7 +197,7 @@
 
   async function analyse(src, framed) {
     const img = await loadImage(src);
-    const cv = toCardCanvas(img);
+    const cv = enhance(toCardCanvas(img));
     const data = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
     const pal = palette(data);
     const bg = pal[0].slice(0, 3);
@@ -138,7 +205,7 @@
     const ink = contrast(accent, bg) >= 3 ? accent : (lum(bg) > 0.45 ? [24, 22, 20] : [255, 255, 255]);
     const rect = findLogo(data, bg);
     return {
-      photo: cv.toDataURL('image/jpeg', 0.7), color: hex(bg), ink: hex(ink), rect,
+      photo: cv.toDataURL('image/jpeg', 0.8), color: hex(bg), ink: hex(ink), rect,
       logo: cutLogo(cv, bg, rect)
     };
   }
@@ -184,5 +251,5 @@
     return h > w * 1.15 ? { v: logo, h: turn(false) } : { v: turn(true), h: logo };
   }
 
-  root.CardPhoto = { analyse, recut, logoAt, autoLogo, orientations, RATIO };
+  root.CardPhoto = { analyse, recut, logoAt, autoLogo, orientations, enhancePhoto, RATIO };
 })(this);
