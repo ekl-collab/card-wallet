@@ -184,11 +184,42 @@ function render() {
     .sort((a, b) => (b.used || b.created) - (a.used || a.created));
   $('empty').classList.toggle('hidden', cards.length > 0);
   $('search').classList.toggle('hidden', cards.length < 4);
-  $('stack').innerHTML = list.map((c) => `<div class="slot">${faceHTML(c, 'button')}</div>`).join('') || (cards.length ? '<p class="note">No cards match.</p>' : '');
+  $('stack').innerHTML = list.map((c, i) => `<div class="slot" style="--d:${Math.min(i, 6)}">${faceHTML(c, 'button')}</div>`).join('') || (cards.length ? '<p class="note">No cards match.</p>' : '');
   wireLogos($('stack'));
+  depth();
 }
 $('stack').addEventListener('click', (e) => { const b = e.target.closest('.face'); if (b) show(b.dataset.id); });
 $('search').addEventListener('input', render);
+
+// Scrolling: cards slide up over each other; the ones underneath sink back a little
+let depthQueued = false;
+function depth() {
+  depthQueued = false;
+  if ($('stack').classList.contains('grid')) return;
+  const slots = [...$('stack').children];
+  slots.forEach((sl, i) => {
+    const f = sl.firstElementChild, next = slots[i + 1];
+    if (!f || !next || !next.firstElementChild) { if (f) f.style.transform = f.style.filter = ''; return; }
+    const a = f.getBoundingClientRect(), b = next.firstElementChild.getBoundingClientRect();
+    const cover = Math.min(1, Math.max(0, (a.bottom - b.top) / a.height - 0.56) / 0.44);
+    f.style.transform = cover > 0 ? `scale(${1 - cover * 0.06})` : '';
+    f.style.filter = cover > 0 ? `brightness(${1 - cover * 0.3})` : '';
+  });
+}
+addEventListener('scroll', () => { if (!depthQueued) { depthQueued = true; requestAnimationFrame(depth); } }, { passive: true });
+addEventListener('resize', () => requestAnimationFrame(depth));
+const VIEWKEY = 'cardwallet.view';
+function setView(grid) {
+  $('stack').classList.toggle('grid', grid);
+  $('viewBtn').setAttribute('aria-label', grid ? 'Show cards as a stack' : 'Show cards as a grid');
+  $('viewBtn').innerHTML = grid
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="9" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>';
+  try { localStorage.setItem(VIEWKEY, grid ? 'grid' : 'stack'); } catch (e) {}
+  requestAnimationFrame(depth);
+}
+$('viewBtn').addEventListener('click', () => setView(!$('stack').classList.contains('grid')));
+try { if (localStorage.getItem(VIEWKEY) === 'grid') setView(true); } catch (e) {}
 
 /* ---------- sheets ---------- */
 function open(id) { $(id).classList.add('open'); document.body.style.overflow = 'hidden'; }
@@ -196,6 +227,7 @@ function closeSheet(id) {
   $(id).classList.remove('open');
   if (!document.querySelector('.sheet.open')) document.body.style.overflow = '';
   if (id === 'addSheet') stopCam();
+  if (id === 'camSheet') stopCardCam();
   if (id === 'showSheet' && location.hash) history.replaceState(null, '', location.pathname + location.search);
   if (id === 'showSheet' && needRender) { needRender = false; render(); }
 }
@@ -329,27 +361,55 @@ function updateFace() {
   const tmp = { ...draft, name: $('fName').value.trim() || draft.name, category: $('fCat').value, site: normSite($('fSite').value) || draft.site, fav: $('fFav').checked };
   $('prevFace').innerHTML = faceHTML(tmp); wireLogos($('prevFace'));
   $('facePhotoDel').classList.toggle('hidden', !draft.photo);
-  $('facePhotoLbl').firstChild.textContent = draft.photo ? 'Retake card photo' : 'Photograph your card';
+  $('facePhotoLbl').firstChild.textContent = draft.photo ? 'Retake photo' : 'Photograph your card';
 }
 let faceT;
 ['fName', 'fSite', 'fCat', 'fFav'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(faceT); faceT = setTimeout(updateFace, 350); }));
 $('fFav').addEventListener('change', updateFace);
 // Photo of the real card: take its colours, cut out its logo, keep a small copy on the phone
-async function applyCardPhoto(file) {
+async function applyCardPhoto(file, framed) {
   if (!draft || !window.CardPhoto) return;
-  const d = draft, url = URL.createObjectURL(file);
+  const d = draft, url = typeof file === 'string' ? file : URL.createObjectURL(file);
   $('photoState').textContent = 'Reading your card…';
   try {
-    const a = await CardPhoto.analyse(url);
+    const a = await CardPhoto.analyse(url, framed);
     if (draft !== d) return;
     if (!d.photo) d.colorBefore = d.color;
     Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, photoFace: false });
-    $('photoState').textContent = 'Done. Drag the box onto the logo if it picked the wrong spot.';
+    $('photoState').textContent = 'Done. Check the logo below.';
   } catch (e) { $('photoState').textContent = 'Could not read that photo.'; }
-  finally { URL.revokeObjectURL(url); }
+  finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); }
   swatches(); updateFace(); showCropper();
 }
-$('facePhoto').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) applyCardPhoto(f); });
+$('facePhoto').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { close('camSheet'); applyCardPhoto(f); } });
+
+/* ---------- card camera with a card-shaped frame ---------- */
+let camStream = null;
+$('facePhotoLbl').addEventListener('click', async () => {
+  open('camSheet');
+  $('camMsg').textContent = 'Lay the card flat in good light and avoid glare.';
+  $('shutter').disabled = true;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
+    $('camVideo').srcObject = camStream; await $('camVideo').play();
+    $('shutter').disabled = false;
+  } catch (e) {
+    $('camMsg').textContent = 'The camera is not available here. Use Choose a photo instead, or allow camera access in Settings, Safari, Camera.';
+  }
+});
+function stopCardCam() { if (camStream) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; } $('camVideo').srcObject = null; }
+$('shutter').addEventListener('click', () => {
+  const v = $('camVideo'), view = $('camView').getBoundingClientRect(), fr = document.querySelector('.camframe').getBoundingClientRect();
+  if (!v.videoWidth) return;
+  // Map the on-screen frame back to video pixels (the video fills its box, cropped)
+  const sc = Math.max(view.width / v.videoWidth, view.height / v.videoHeight);
+  const ox = (view.width - v.videoWidth * sc) / 2, oy = (view.height - v.videoHeight * sc) / 2;
+  const sx = (fr.left - view.left - ox) / sc, sy = (fr.top - view.top - oy) / sc, sw = fr.width / sc, sh = fr.height / sc;
+  const cv = document.createElement('canvas'); cv.width = 1100; cv.height = Math.round(1100 / 1.586);
+  cv.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+  close('camSheet');
+  applyCardPhoto(cv.toDataURL('image/jpeg', 0.9), true);
+});
 $('facePhotoDel').addEventListener('click', () => {
   ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'photoFace'].forEach((k) => delete draft[k]);
   if (draft.colorBefore) draft.color = draft.colorBefore; delete draft.colorBefore;
@@ -360,7 +420,7 @@ $('fPhotoFace').addEventListener('change', () => { draft.photoFace = $('fPhotoFa
 // Logo box: drag to move, drag the corner to resize, then the logo is cut again
 function showCropper() {
   const has = !!(draft && draft.photo && draft.photoBg);
-  $('cropWrap').classList.toggle('hidden', !has);
+  $('cropArea').classList.toggle('hidden', !has);
   $('fPhotoFaceRow').classList.toggle('hidden', !(draft && draft.photo));
   $('fPhotoFace').checked = !!(draft && draft.photo && draft.photoFace !== false);
   if (!has) return;
@@ -373,25 +433,51 @@ function placeBox() {
 }
 {
   let drag = null;
-  $('cropBox').addEventListener('pointerdown', (e) => {
-    e.preventDefault(); $('cropBox').setPointerCapture(e.pointerId);
-    drag = { mode: e.target.id === 'cropHandle' ? 'size' : 'move', x: e.clientX, y: e.clientY, r: { ...(draft.logoRect || { x: 0.06, y: 0.08, w: 0.45, h: 0.3 }) } };
-  });
-  $('cropBox').addEventListener('pointermove', (e) => {
-    if (!drag) return;
-    const box = $('cropWrap').getBoundingClientRect(), dx = (e.clientX - drag.x) / box.width, dy = (e.clientY - drag.y) / box.height, r = { ...drag.r };
-    if (drag.mode === 'move') { r.x = Math.min(1 - r.w, Math.max(0, r.x + dx)); r.y = Math.min(1 - r.h, Math.max(0, r.y + dy)); }
-    else { r.w = Math.min(1 - r.x, Math.max(0.06, r.w + dx)); r.h = Math.min(1 - r.y, Math.max(0.06, r.h + dy)); }
-    draft.logoRect = r; placeBox();
-  });
-  const end = async () => {
-    if (!drag) return; drag = null;
+  const DEF = { x: 0.06, y: 0.08, w: 0.45, h: 0.3 }, MIN = 0.06;
+  const recutNow = async () => {
     const d = draft;
     try { d.logoImg = await CardPhoto.recut(d.photo, d.photoBg, d.logoRect); } catch (e) {}
     if (draft === d) updateFace();
   };
-  $('cropBox').addEventListener('pointerup', end);
-  $('cropBox').addEventListener('pointercancel', end);
+  $('cropWrap').addEventListener('pointerdown', (e) => {
+    if (!draft || !draft.photo) return;
+    e.preventDefault();
+    const h = e.target.closest('.hd'), inBox = e.target.closest('#cropBox');
+    $('cropWrap').setPointerCapture(e.pointerId);
+    drag = { mode: h ? h.dataset.h : inBox ? 'move' : 'tap', x: e.clientX, y: e.clientY, moved: false, r: { ...(draft.logoRect || DEF) } };
+  });
+  $('cropWrap').addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const box = $('cropWrap').getBoundingClientRect(), dx = (e.clientX - drag.x) / box.width, dy = (e.clientY - drag.y) / box.height;
+    if (Math.abs(dx) + Math.abs(dy) > 0.01) drag.moved = true;
+    if (drag.mode === 'tap') return;
+    const o = drag.r; let x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h;
+    if (drag.mode === 'move') { const w = o.w, h = o.h; x0 = Math.min(1 - w, Math.max(0, o.x + dx)); y0 = Math.min(1 - h, Math.max(0, o.y + dy)); x1 = x0 + w; y1 = y0 + h; }
+    else {
+      if (drag.mode.includes('w')) x0 = Math.min(x1 - MIN, Math.max(0, o.x + dx));
+      if (drag.mode.includes('e')) x1 = Math.max(x0 + MIN, Math.min(1, o.x + o.w + dx));
+      if (drag.mode.includes('n')) y0 = Math.min(y1 - MIN, Math.max(0, o.y + dy));
+      if (drag.mode.includes('s')) y1 = Math.max(y0 + MIN, Math.min(1, o.y + o.h + dy));
+    }
+    draft.logoRect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }; placeBox();
+  });
+  const end = async (e) => {
+    if (!drag) return; const g = drag; drag = null;
+    if (g.mode === 'tap' || (g.mode === 'move' && !g.moved)) {
+      // A tap picks the logo shape under the finger
+      const box = $('cropWrap').getBoundingClientRect(), d = draft;
+      try { d.logoRect = await CardPhoto.logoAt(d.photo, d.photoBg, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height); } catch (x) { return; }
+      if (draft !== d) return; placeBox();
+    }
+    recutNow();
+  };
+  $('cropWrap').addEventListener('pointerup', end);
+  $('cropWrap').addEventListener('pointercancel', () => { drag = null; });
+  $('autoLogo').addEventListener('click', async () => {
+    const d = draft; try { d.logoRect = await CardPhoto.autoLogo(d.photo, d.photoBg); } catch (e) { return; }
+    if (draft === d) { placeBox(); recutNow(); }
+  });
+  $('noLogo').addEventListener('click', () => { delete draft.logoImg; updateFace(); toast('The card will show its name and the website logo'); });
 }
 ['fText', 'fFmt'].forEach((id) => $(id).addEventListener('input', updatePreview));
 $('revBack').addEventListener('click', () => {
@@ -437,14 +523,20 @@ function show(id) {
   if (r.category === 'wifi' && r.details.password) acts.push('<button class="btn pri" data-copy="pw">Copy Wi-Fi password</button>');
   acts.push('<button class="btn" data-copy="text">Copy number</button>');
   $('showActs').innerHTML = acts.join('');
-  const kv = [['Barcode type', (Detect.FORMATS[current.format] || {}).label], ['Times used', current.uses],
+  const more = [['Barcode type', (Detect.FORMATS[current.format] || {}).label], ['Times used', current.uses],
     ['Added', new Date(current.created).toLocaleDateString()]];
+  const kv = [];
   if (r.category === 'wifi') kv.unshift(['Network', r.details.ssid], ['Password', r.details.password || 'None']);
   if (current.note) kv.unshift(['Note', current.note]);
   const acct = [];
   if (current.login) acct.push(`<div><span>Login</span><span class="val">${esc(current.login)}<button data-copy="login">Copy</button></span></div>`);
   if (current.pw) acct.push(`<div><span>Password</span><span class="val"><span data-pwval>••••••••</span><button data-pw="show">Show</button><button data-pw="copy">Copy</button></span></div>`);
-  $('showKv').innerHTML = acct.join('') + kv.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+  const row = ([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`;
+  const top = acct.join('') + kv.map(row).join('');
+  $('showKv').innerHTML = top;
+  $('showKv').classList.toggle('hidden', !top);
+  $('showMore').innerHTML = `<summary>More details</summary><div class="kv">${more.map(row).join('')}</div>`;
+  $('showMore').open = false;
   history.replaceState(null, '', '#' + current.id);
   needRender = true;
   open('showSheet');

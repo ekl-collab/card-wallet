@@ -14,7 +14,7 @@
   const hex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
 
   // Crop the photo to card shape (centre, cover) at a fixed size
-  function toCardCanvas(img) {
+  function toCardCanvas(img, detect) {
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const g = cv.getContext('2d', { willReadFrequently: true });
     let iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
@@ -25,7 +25,7 @@
       img = t; [iw, ih] = [ih, iw];
     }
     // Find the card in the photo (it differs from the table or background around it) and crop to it
-    const box = findCard(img, iw, ih);
+    const box = detect === false ? { x: 0, y: 0, w: iw, h: ih } : findCard(img, iw, ih);
     const r = Math.max(W / box.w, H / box.h);
     g.drawImage(img, box.x + (box.w - W / r) / 2, box.y + (box.h - H / r) / 2, W / r, H / r, 0, 0, W, H);
     return cv;
@@ -65,7 +65,7 @@
   }
 
   // Find the logo: the biggest block of "not background" in the card, preferring the top part
-  function findLogo(data, bg) {
+  function groupsOf(data, bg) {
     const GX = 48, GY = Math.round(48 / RATIO), cw = W / GX, ch = H / GY, ink = [];
     for (let gy = 0; gy < GY; gy++) {
       for (let gx = 0; gx < GX; gx++) {
@@ -92,6 +92,14 @@
       }
       groups.push(g);
     }
+    return { groups, GX, GY };
+  }
+  const toRect = (g, GX, GY) => {
+    const pad = 0.6, x = Math.max(0, (g.x0 - pad) / GX), y = Math.max(0, (g.y0 - pad) / GY);
+    return { x, y, w: Math.min(1 - x, (g.x1 - g.x0 + 1 + 2 * pad) / GX), h: Math.min(1 - y, (g.y1 - g.y0 + 1 + 2 * pad) / GY) };
+  };
+  function findLogo(data, bg) {
+    const { groups, GX, GY } = groupsOf(data, bg);
     let best = null, bestScore = 0;
     for (const g of groups) {
       const w = g.x1 - g.x0 + 1, h = g.y1 - g.y0 + 1, cy = (g.y0 + g.y1) / 2 / GY;
@@ -100,10 +108,7 @@
       if (g.y1 / GY > 0.72 && w / h > 3) score *= 0.3;          // a barcode strip at the bottom
       if (score > bestScore) { bestScore = score; best = g; }
     }
-    if (!best) return { x: 0.06, y: 0.08, w: 0.45, h: 0.3 };
-    const pad = 0.6;
-    const x = Math.max(0, (best.x0 - pad) / GX), y = Math.max(0, (best.y0 - pad) / GY);
-    return { x, y, w: Math.min(1 - x, (best.x1 - best.x0 + 1 + 2 * pad) / GX), h: Math.min(1 - y, (best.y1 - best.y0 + 1 + 2 * pad) / GY) };
+    return best ? toRect(best, GX, GY) : { x: 0.06, y: 0.08, w: 0.45, h: 0.3 };
   }
 
   // Cut the logo out of the card photo, making the card colour see-through
@@ -123,9 +128,9 @@
     return out.toDataURL('image/png');
   }
 
-  async function analyse(src) {
+  async function analyse(src, framed) {
     const img = await loadImage(src);
-    const cv = toCardCanvas(img);
+    const cv = toCardCanvas(img, framed ? false : undefined);
     const data = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
     const pal = palette(data);
     const bg = pal[0].slice(0, 3);
@@ -137,13 +142,34 @@
       logo: cutLogo(cv, bg, rect)
     };
   }
-  // Re-cut the logo after the person moves the box
+  const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  // Re-cut the logo after the person moves the box (the saved photo is already card-shaped)
   async function recut(photo, colour, rect) {
-    const img = await loadImage(photo);
-    const cv = toCardCanvas(img);
-    const bg = [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16));
-    return cutLogo(cv, bg, rect);
+    const cv = toCardCanvas(await loadImage(photo), false);
+    return cutLogo(cv, rgb(colour), rect);
+  }
+  // The person tapped at (nx, ny): pick the shape there, or the nearest one
+  async function logoAt(photo, colour, nx, ny) {
+    const cv = toCardCanvas(await loadImage(photo), false);
+    const data = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    const { groups, GX, GY } = groupsOf(data, rgb(colour));
+    const tx = nx * GX, ty = ny * GY;
+    let best = null, bestD = Infinity;
+    for (const g of groups) {
+      if (g.n < 2) continue;
+      const dx = Math.max(g.x0 - tx, 0, tx - g.x1 - 1), dy = Math.max(g.y0 - ty, 0, ty - g.y1 - 1), d = Math.hypot(dx, dy);
+      if (d < bestD) { bestD = d; best = g; }
+    }
+    if (!best || bestD > 6) {
+      const w = 0.36, h = 0.26;
+      return { x: Math.min(1 - w, Math.max(0, nx - w / 2)), y: Math.min(1 - h, Math.max(0, ny - h / 2)), w, h };
+    }
+    return toRect(best, GX, GY);
+  }
+  async function autoLogo(photo, colour) {
+    const cv = toCardCanvas(await loadImage(photo), false);
+    return findLogo(cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data, rgb(colour));
   }
 
-  root.CardPhoto = { analyse, recut, RATIO };
+  root.CardPhoto = { analyse, recut, logoAt, autoLogo, RATIO };
 })(this);

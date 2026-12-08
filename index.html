@@ -116,12 +116,41 @@ textarea.field{min-height:70px;resize:vertical}
 .kv .val{display:flex;align-items:center;justify-content:flex-end;gap:4px;font-weight:600;overflow-wrap:anywhere;text-align:right}
 .cropwrap{position:relative;border-radius:14px;overflow:hidden;aspect-ratio:1.586;margin-top:10px;touch-action:none;user-select:none;-webkit-user-select:none}
 .cropwrap img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
-#cropBox{position:absolute;border:2px solid #fff;border-radius:6px;box-shadow:0 0 0 999px rgba(0,0,0,.45);cursor:move;touch-action:none}
-#cropHandle{position:absolute;right:-14px;bottom:-14px;width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid var(--acc);cursor:nwse-resize}
+#cropBox{position:absolute;border:2px solid #fff;border-radius:6px;box-shadow:0 0 0 999px rgba(0,0,0,.5);cursor:move;touch-action:none}
+#cropBox .hd{position:absolute;width:44px;height:44px;margin:-22px;touch-action:none}
+#cropBox .hd::after{content:"";position:absolute;inset:12px;border-radius:50%;background:#fff;border:3px solid var(--acc);box-shadow:0 1px 4px rgba(0,0,0,.4)}
+#cropBox [data-h=nw]{left:0;top:0;cursor:nwse-resize}#cropBox [data-h=ne]{right:0;top:0;cursor:nesw-resize}
+#cropBox [data-h=sw]{left:0;bottom:0;cursor:nesw-resize}#cropBox [data-h=se]{right:0;bottom:0;cursor:nwse-resize}
+/* card camera */
+.camview{position:relative;aspect-ratio:3/4;max-height:62vh;width:100%;margin:0 auto;border-radius:16px;overflow:hidden;background:#000}
+.camview video{width:100%;height:100%;object-fit:cover;display:block}
+.camframe{position:absolute;left:7%;width:86%;top:50%;transform:translateY(-50%);aspect-ratio:1.586;border:3px solid #fff;border-radius:14px;box-shadow:0 0 0 999px rgba(0,0,0,.45)}
+.camframe::after{content:"Fit the card inside";position:absolute;left:0;right:0;bottom:-34px;text-align:center;color:#fff;font-size:14px;font-weight:600}
+.shutter{width:72px;height:72px;border-radius:50%;border:5px solid var(--panel);outline:3px solid var(--acc);background:var(--acc);flex:none!important;padding:0}
+.camrow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;margin-top:16px}
+.camrow .btn{flex:1}
+/* list views */
+.stack{--cw:min(calc(100vw - 32px),488px);--ch:calc(var(--cw) / 1.586);padding-bottom:45vh}
+.stack .slot{height:calc(var(--ch) * .44);position:sticky;top:calc(env(safe-area-inset-top) + 10px + var(--d,0) * 9px)}
+.stack .slot:last-child{height:auto}
+.stack .slot>.face{transform-origin:50% 0;will-change:transform}
+.stack.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding-bottom:20px}
+.stack.grid .slot{height:auto;position:static}
+.stack.grid .face{padding:10px 12px;border-radius:11px;transform:none!important;filter:none!important}
+.stack.grid .face .lg{width:30px;height:30px;border-radius:8px;font-size:15px}
+.stack.grid .face .nm{font-size:14px}.stack.grid .face .top{gap:8px}
+.stack.grid .face .cat,.stack.grid .face .num{font-size:11px;letter-spacing:.04em}
+.stack.grid .face .fav{display:none}
 .face.cut .top{height:42%;align-items:flex-start}
 .face .cutlogo{max-height:100%;max-width:70%;object-fit:contain;object-position:left top;filter:drop-shadow(0 1px 1px rgba(0,0,0,.15))}
 .face.cut{color:var(--ink,#fff)}
 .face.cut .cat,.face.cut .num{text-shadow:none}
+.more{margin:0 0 14px}
+.more summary{min-height:44px;display:flex;align-items:center;font-weight:600;color:var(--mute);cursor:pointer;list-style:none}
+.more summary::-webkit-details-marker{display:none}
+.more summary::before{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);margin-right:12px;transition:transform .2s}
+.more[open] summary::before{transform:rotate(45deg)}
+.more .kv{margin-top:0}
 .hidden{display:none!important}
 </style>
 </head>
@@ -129,6 +158,7 @@ textarea.field{min-height:70px;resize:vertical}
 <div class="wrap">
   <header>
     <h1>Cards</h1>
+    <button class="icon-btn" id="viewBtn" aria-label="Show cards as a grid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></button>
     <button class="icon-btn" id="menuBtn" aria-label="Backup and settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button>
   </header>
   <input class="search" id="search" type="search" placeholder="Search your cards" aria-label="Search your cards">
@@ -180,9 +210,13 @@ textarea.field{min-height:70px;resize:vertical}
     <label>Colour</label>
     <div class="swatches" id="swatches"></div>
     <label>Make it look like your real card</label>
-    <div class="row"><label class="btn" id="facePhotoLbl" for="facePhoto" style="display:grid;place-items:center;flex:1;margin:0">Photograph your card<input id="facePhoto" type="file" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"></label><button type="button" class="btn hidden" id="facePhotoDel">Remove photo</button></div>
+    <div class="row"><button type="button" class="btn" id="facePhotoLbl" style="flex:1">Photograph your card</button><button type="button" class="btn hidden" id="facePhotoDel">Remove photo</button></div>
     <p class="note" id="photoState"></p>
-    <div class="cropwrap hidden" id="cropWrap"><img id="cropImg" alt="Your card photo"><div id="cropBox" aria-label="Logo area, drag to move"><span id="cropHandle" aria-label="Drag to resize"></span></div></div>
+    <div class="hidden" id="cropArea">
+      <p class="note" style="margin-bottom:6px">Tap the logo to select it, or drag the box and its corners.</p>
+      <div class="cropwrap" id="cropWrap"><img id="cropImg" alt="Your card photo"><div id="cropBox" aria-label="Logo area"><span class="hd" data-h="nw"></span><span class="hd" data-h="ne"></span><span class="hd" data-h="sw"></span><span class="hd" data-h="se"></span></div></div>
+      <div class="row" style="margin-top:10px"><button type="button" class="btn" id="autoLogo">Find logo</button><button type="button" class="btn" id="noLogo">No logo</button></div>
+    </div>
     <label class="check hidden" id="fPhotoFaceRow"><input type="checkbox" id="fPhotoFace"> Show my photo as the card instead</label>
     <p class="note">Take the photo of the card front, filling the screen with the card. Without a photo, the logo comes from the shop's website.</p>
     <fieldset class="acct">
@@ -210,6 +244,7 @@ textarea.field{min-height:70px;resize:vertical}
   <p class="note" style="text-align:center">Turn your screen brightness up so the till scanner reads it first time.</p>
   <div class="row" id="showActs"></div>
   <div class="kv" id="showKv"></div>
+  <details class="more" id="showMore"></details>
   <div class="row"><button class="btn" id="editBtn">Edit</button><button class="btn warn" id="delBtn">Delete</button></div>
 </div></div>
 
@@ -224,6 +259,19 @@ textarea.field{min-height:70px;resize:vertical}
   <div class="row" style="margin-top:10px"><button class="btn pri" id="restoreBtn">Restore and merge</button></div>
   <p class="note" id="bkMsg"></p>
   <p class="note" id="installNote">To install on iPhone: open this page in Safari, tap Share, then Add to Home Screen.</p>
+</div></div>
+
+<!-- Card camera sheet -->
+<div class="sheet" id="camSheet" role="dialog" aria-modal="true" aria-labelledby="camTitle"><div class="panel">
+  <div class="grab"></div>
+  <div class="ph"><h2 id="camTitle">Photograph your card</h2><button type="button" class="btn" data-close>Cancel</button></div>
+  <div class="camview" id="camView"><video id="camVideo" playsinline muted autoplay></video><div class="camframe"></div></div>
+  <p class="note" id="camMsg">Lay the card flat in good light and avoid glare.</p>
+  <div class="camrow">
+    <label class="btn" for="facePhoto" style="display:grid;place-items:center">Choose a photo<input id="facePhoto" type="file" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"></label>
+    <button type="button" class="btn shutter" id="shutter" aria-label="Take photo"></button>
+    <span style="flex:1"></span>
+  </div>
 </div></div>
 
 <!-- Passcode sheet -->
@@ -242,10 +290,10 @@ textarea.field{min-height:70px;resize:vertical}
 
 <div class="toast" id="toast" role="status"><span id="toastTxt"></span><button id="toastUndo" class="hidden">Undo</button></div>
 
-<script src="detect.js?v=4"></script>
-<script src="cardphoto.js?v=4"></script>
+<script src="detect.js?v=6"></script>
+<script src="cardphoto.js?v=6"></script>
 <script src="lib/bwip-js.min.js"></script>
 <script src="lib/html5-qrcode.min.js"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
