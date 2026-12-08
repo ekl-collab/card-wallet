@@ -16,7 +16,9 @@ Tap a card to show the code full screen at the till. Works offline once installe
   as plain text, backups only contain the encrypted version, and they lock again when you leave the app.
   If you forget the passcode, the saved passwords can't be recovered.
 - Logos come from the shop's website via Google's and DuckDuckGo's public icon services (only the shop's web address is sent).
-  If no logo is found, the card shows the shop's first letter. You can also add a photo of your real card as the card face.
+  If no logo is found, the card shows the shop's first letter.
+- Photograph your card: the app finds the card in the photo, takes its colours and cuts out its logo (drag the box
+  to fix it), so every card keeps one clean look but still resembles the real one. You can also show the photo itself.
 - Tick "Open this card first" to have the app open straight to that card. Each card also has its own link
   (the page address while the card is open), which you can add to the Home Screen as a shortcut.
 

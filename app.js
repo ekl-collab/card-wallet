@@ -9,6 +9,7 @@ let draft = null;          // card being added or edited
 let current = null;        // card shown full screen
 let scanner = null;
 let lastDeleted = null;
+let needRender = false;
 
 /* ---------- password vault: AES-GCM, key from the passcode (PBKDF2) ---------- */
 const VKEY = 'cardwallet.vault.v1';
@@ -99,8 +100,16 @@ function logoDomains(c) {
   const slug = (c.name || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
   if (slug.length < 3) return [];
   // Guess: the shop's .com site, then the local country's site (e.g. .lv on a Latvian phone)
+  return [slug + '.' + localTld(), slug + '.com'].filter((d, i, a) => a.indexOf(d) === i && !/\.$/.test(d));
+}
+// Country web ending for this phone, from its time zone (more reliable than language), e.g. Riga -> lv
+function localTld() {
+  let tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+  const z = { Riga: 'lv', Tallinn: 'ee', Vilnius: 'lt', Helsinki: 'fi', Stockholm: 'se', Oslo: 'no', Copenhagen: 'dk', Berlin: 'de', Warsaw: 'pl',
+    London: 'co.uk', Dublin: 'ie', Paris: 'fr', Madrid: 'es', Rome: 'it', Amsterdam: 'nl', Brussels: 'be', Vienna: 'at', Prague: 'cz', Zurich: 'ch', Lisbon: 'pt' }[tz.split('/')[1]];
+  if (z) return z;
   const cc = ((navigator.language || '').split('-')[1] || '').toLowerCase();
-  return [slug + '.com'].concat(/^[a-z]{2}$/.test(cc) && cc !== 'us' ? [slug + '.' + (cc === 'gb' ? 'co.uk' : cc)] : []);
+  return /^[a-z]{2}$/.test(cc) && cc !== 'us' ? (cc === 'gb' ? 'co.uk' : cc) : 'com';
 }
 function logoSrcs(ds) {
   return ds.map((d) => 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(d) + '&sz=256')
@@ -125,14 +134,23 @@ function lastDigits(c) {
 const okColour = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
 function faceHTML(c, tag) {
   const letter = esc((c.name || '?').trim().charAt(0).toUpperCase());
-  const srcs = logoSrcs(logoDomains(c));
-  const logo = srcs.length ? `<img alt="${letter}" data-srcs='${esc(JSON.stringify(srcs))}' referrerpolicy="no-referrer">` : letter;
-  const photo = c.photo && /^data:image\/(jpeg|png|webp);base64,/.test(c.photo);
-  const style = `--c:${okColour(c.color) ? c.color : '#2d2d2d'}` + (photo ? `;--img:url('${c.photo}')` : '');
-  return `<${tag || 'div'} class="face${photo ? ' photo' : ''}" style="${style}"${tag === 'button' ? ` data-id="${esc(c.id)}" aria-label="${esc(c.name)}"` : ''}>
+  const okImg = (u, t) => typeof u === 'string' && new RegExp('^data:image/(' + t + ');base64,').test(u);
+  const photo = okImg(c.photo, 'jpeg|png|webp') && c.photoFace !== false;
+  const cut = okImg(c.logoImg, 'png') && !photo;
+  let top;
+  if (cut) {
+    // Logo cut from the photo of the real card, sitting straight on the card colour like the original
+    top = `<div class="top"><img class="cutlogo" src="${c.logoImg}" alt="${esc(c.name)}"></div>`;
+  } else {
+    const srcs = logoSrcs(logoDomains(c));
+    const logo = srcs.length ? `<img alt="${letter}" data-srcs='${esc(JSON.stringify(srcs))}' referrerpolicy="no-referrer" decoding="async">` : letter;
+    top = `<div class="top"><div class="lg">${logo}</div><div class="nm">${esc(c.name || 'New card')}</div></div>`;
+  }
+  const style = `--c:${okColour(c.color) ? c.color : '#2d2d2d'}` + (okColour(c.ink) ? `;--ink:${c.ink}` : '') + (photo ? `;--img:url('${c.photo}')` : '');
+  return `<${tag || 'div'} class="face${photo ? ' photo' : ''}${cut ? ' cut' : ''}" style="${style}"${tag === 'button' ? ` data-id="${esc(c.id)}" aria-label="${esc(c.name)}"` : ''}>
     ${c.fav ? '<span class="fav">Opens first</span>' : ''}
-    <div class="top"><div class="lg">${logo}</div><div class="nm">${esc(c.name || 'New card')}</div></div>
-    <div class="bot"><div><div class="cat">${esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
+    ${top}
+    <div class="bot"><div><div class="cat">${cut ? esc(c.name) : esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
     <div class="num">${esc(lastDigits(c))}</div></div></${tag || 'div'}>`;
 }
 
@@ -179,6 +197,7 @@ function closeSheet(id) {
   if (!document.querySelector('.sheet.open')) document.body.style.overflow = '';
   if (id === 'addSheet') stopCam();
   if (id === 'showSheet' && location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (id === 'showSheet' && needRender) { needRender = false; render(); }
 }
 function close(id) {
   closeSheet(id);
@@ -193,7 +212,7 @@ document.addEventListener('keydown', (e) => {
 
 /* ---------- add flow ---------- */
 function startAdd() {
-  draft = null;
+  draft = null; pendingPhoto = null;
   $('pick').classList.remove('hidden'); $('review').classList.add('hidden');
   $('addTitle').textContent = 'Add a code';
   $('photoErr').textContent = ''; $('typeIn').value = '';
@@ -250,14 +269,20 @@ $('photoIn').addEventListener('change', async (e) => {
     const res = tmp.scanFileV2 ? await tmp.scanFileV2(f, false) : { decodedText: await tmp.scanFile(f, false) };
     $('photoErr').textContent = '';
     review(Detect.analyse(res.decodedText, formatName(res)));
+    applyCardPhoto(f);
   } catch (err) {
-    $('photoErr').textContent = 'No code found in that photo. Try again closer up, with the code flat and in focus, or use Type it.';
+    pendingPhoto = f;
+    $('photoErr').innerHTML = 'No code found in that photo. If it is the front of your card, you can still use it for the look: <button type="button" class="btn" id="usePhotoType" style="margin-top:8px;width:100%">Use this photo and type the number</button>';
   } finally { try { tmp && tmp.clear(); } catch (e) {} }
 });
+let pendingPhoto = null;
+$('photoErr').addEventListener('click', (e) => { if (e.target.id === 'usePhotoType') { $('photoErr').textContent = ''; setTab('type'); } });
 
 $('typeGo').addEventListener('click', () => {
   const v = $('typeIn').value.trim();
-  if (v) review(Detect.analyse(v)); else $('typeIn').focus();
+  if (!v) { $('typeIn').focus(); return; }
+  review(Detect.analyse(v));
+  if (pendingPhoto) { applyCardPhoto(pendingPhoto); pendingPhoto = null; }
 });
 $('typeIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('typeGo').click(); } });
 
@@ -281,16 +306,16 @@ function review(r, existing) {
   $('fPw').placeholder = draft.pw ? 'Saved. Type a new one to change it' : 'Locked with your passcode';
   $('fFav').checked = !!draft.fav;
   $('revHint').textContent = r.hint || (r.url ? 'This code opens a web page. The card will show the QR code and a button to open the link.' : '');
-  swatches();
+  swatches(); $('photoState').textContent = '';
   $('pick').classList.add('hidden'); $('review').classList.remove('hidden');
-  updatePreview();
+  updatePreview(); showCropper();
   if (!draft.name) setTimeout(() => $('fName').focus(), 80);
 }
 function swatches() {
   const list = COLOURS.includes(draft.color) || !okColour(draft.color) ? COLOURS : [draft.color, ...COLOURS];
   $('swatches').innerHTML = list.map((c) => `<button type="button" aria-label="Colour ${c}" aria-pressed="${c === draft.color}" data-c="${c}" style="background:${c}"></button>`).join('');
 }
-$('swatches').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) { draft.color = b.dataset.c; swatches(); updateFace(); } });
+$('swatches').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) { draft.color = b.dataset.c; if (draft.color !== draft.photoBg) delete draft.ink; swatches(); updateFace(); } });
 
 function updatePreview() {
   draft.text = $('fText').value.trim(); draft.format = $('fFmt').value;
@@ -304,29 +329,70 @@ function updateFace() {
   const tmp = { ...draft, name: $('fName').value.trim() || draft.name, category: $('fCat').value, site: normSite($('fSite').value) || draft.site, fav: $('fFav').checked };
   $('prevFace').innerHTML = faceHTML(tmp); wireLogos($('prevFace'));
   $('facePhotoDel').classList.toggle('hidden', !draft.photo);
+  $('facePhotoLbl').firstChild.textContent = draft.photo ? 'Retake card photo' : 'Photograph your card';
 }
 let faceT;
 ['fName', 'fSite', 'fCat', 'fFav'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(faceT); faceT = setTimeout(updateFace, 350); }));
 $('fFav').addEventListener('change', updateFace);
-// Photo of the real card: shrink it, keep it on the phone, and take the card colour from it
-$('facePhoto').addEventListener('change', (e) => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  const img = new Image();
-  img.onload = () => {
-    const W = 640, H = Math.round(W / 1.586), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    const g = cv.getContext('2d'), r = Math.max(W / img.width, H / img.height);
-    g.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r);
-    const px = g.getImageData(0, 0, W, H).data; let R = 0, G = 0, B = 0, n = 0;
-    for (let i = 0; i < px.length; i += 400) { R += px[i]; G += px[i + 1]; B += px[i + 2]; n++; }
-    if (!draft.photo) draft.colorBefore = draft.color;
-    draft.color = '#' + [R, G, B].map((v) => Math.round(v / n * 0.8).toString(16).padStart(2, '0')).join('');
-    draft.photo = cv.toDataURL('image/jpeg', 0.72);
-    URL.revokeObjectURL(img.src); swatches(); updateFace();
-  };
-  img.onerror = () => toast('Could not read that photo');
-  img.src = URL.createObjectURL(f);
+// Photo of the real card: take its colours, cut out its logo, keep a small copy on the phone
+async function applyCardPhoto(file) {
+  if (!draft || !window.CardPhoto) return;
+  const d = draft, url = URL.createObjectURL(file);
+  $('photoState').textContent = 'Reading your card…';
+  try {
+    const a = await CardPhoto.analyse(url);
+    if (draft !== d) return;
+    if (!d.photo) d.colorBefore = d.color;
+    Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, photoFace: false });
+    $('photoState').textContent = 'Done. Drag the box onto the logo if it picked the wrong spot.';
+  } catch (e) { $('photoState').textContent = 'Could not read that photo.'; }
+  finally { URL.revokeObjectURL(url); }
+  swatches(); updateFace(); showCropper();
+}
+$('facePhoto').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) applyCardPhoto(f); });
+$('facePhotoDel').addEventListener('click', () => {
+  ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'photoFace'].forEach((k) => delete draft[k]);
+  if (draft.colorBefore) draft.color = draft.colorBefore; delete draft.colorBefore;
+  $('photoState').textContent = ''; swatches(); updateFace(); showCropper();
 });
-$('facePhotoDel').addEventListener('click', () => { delete draft.photo; if (draft.colorBefore) draft.color = draft.colorBefore; delete draft.colorBefore; swatches(); updateFace(); });
+$('fPhotoFace').addEventListener('change', () => { draft.photoFace = $('fPhotoFace').checked; updateFace(); });
+
+// Logo box: drag to move, drag the corner to resize, then the logo is cut again
+function showCropper() {
+  const has = !!(draft && draft.photo && draft.photoBg);
+  $('cropWrap').classList.toggle('hidden', !has);
+  $('fPhotoFaceRow').classList.toggle('hidden', !(draft && draft.photo));
+  $('fPhotoFace').checked = !!(draft && draft.photo && draft.photoFace !== false);
+  if (!has) return;
+  $('cropImg').src = draft.photo;
+  placeBox();
+}
+function placeBox() {
+  const r = draft.logoRect || { x: 0.06, y: 0.08, w: 0.45, h: 0.3 }, b = $('cropBox');
+  b.style.left = r.x * 100 + '%'; b.style.top = r.y * 100 + '%'; b.style.width = r.w * 100 + '%'; b.style.height = r.h * 100 + '%';
+}
+{
+  let drag = null;
+  $('cropBox').addEventListener('pointerdown', (e) => {
+    e.preventDefault(); $('cropBox').setPointerCapture(e.pointerId);
+    drag = { mode: e.target.id === 'cropHandle' ? 'size' : 'move', x: e.clientX, y: e.clientY, r: { ...(draft.logoRect || { x: 0.06, y: 0.08, w: 0.45, h: 0.3 }) } };
+  });
+  $('cropBox').addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const box = $('cropWrap').getBoundingClientRect(), dx = (e.clientX - drag.x) / box.width, dy = (e.clientY - drag.y) / box.height, r = { ...drag.r };
+    if (drag.mode === 'move') { r.x = Math.min(1 - r.w, Math.max(0, r.x + dx)); r.y = Math.min(1 - r.h, Math.max(0, r.y + dy)); }
+    else { r.w = Math.min(1 - r.x, Math.max(0.06, r.w + dx)); r.h = Math.min(1 - r.y, Math.max(0.06, r.h + dy)); }
+    draft.logoRect = r; placeBox();
+  });
+  const end = async () => {
+    if (!drag) return; drag = null;
+    const d = draft;
+    try { d.logoImg = await CardPhoto.recut(d.photo, d.photoBg, d.logoRect); } catch (e) {}
+    if (draft === d) updateFace();
+  };
+  $('cropBox').addEventListener('pointerup', end);
+  $('cropBox').addEventListener('pointercancel', end);
+}
 ['fText', 'fFmt'].forEach((id) => $(id).addEventListener('input', updatePreview));
 $('revBack').addEventListener('click', () => {
   if (cards.some((c) => c.id === draft.id)) { close('addSheet'); show(draft.id); return; }
@@ -380,7 +446,7 @@ function show(id) {
   if (current.pw) acct.push(`<div><span>Password</span><span class="val"><span data-pwval>••••••••</span><button data-pw="show">Show</button><button data-pw="copy">Copy</button></span></div>`);
   $('showKv').innerHTML = acct.join('') + kv.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
   history.replaceState(null, '', '#' + current.id);
-  render();
+  needRender = true;
   open('showSheet');
 }
 $('showActs').addEventListener('click', async (e) => {
@@ -448,6 +514,10 @@ $('restoreBtn').addEventListener('click', () => {
       if (cards.some((x) => x.id === c.id || (x.text === c.text && x.format === c.format))) continue;
       cards.push({ id: String(c.id || 'c' + Date.now() + added), name: String(c.name || 'Card'), text: c.text, format: c.format,
         category: Detect.CATEGORIES[c.category] ? c.category : 'other', color: okColour(c.color) ? c.color : colourFor(c.name),
+        ink: okColour(c.ink) ? c.ink : undefined, photoBg: okColour(c.photoBg) ? c.photoBg : undefined,
+        photoFace: c.photoFace === false ? false : undefined,
+        logoRect: c.logoRect && ['x', 'y', 'w', 'h'].every((k) => typeof c.logoRect[k] === 'number') ? c.logoRect : undefined,
+        logoImg: typeof c.logoImg === 'string' && /^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(c.logoImg) ? c.logoImg : undefined,
         photo: typeof c.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(c.photo) ? c.photo : undefined,
         note: String(c.note || ''), created: +c.created || Date.now(), used: +c.used || 0, uses: +c.uses || 0,
         site: normSite(c.site), login: String(c.login || ''), fav: false,

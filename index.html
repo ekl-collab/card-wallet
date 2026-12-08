@@ -114,6 +114,14 @@ textarea.field{min-height:70px;resize:vertical}
 .check input{width:22px;height:22px;accent-color:var(--acc)}
 .kv button{background:none;border:0;color:var(--acc);font-weight:650;padding:0 0 0 10px;min-height:28px}
 .kv .val{display:flex;align-items:center;justify-content:flex-end;gap:4px;font-weight:600;overflow-wrap:anywhere;text-align:right}
+.cropwrap{position:relative;border-radius:14px;overflow:hidden;aspect-ratio:1.586;margin-top:10px;touch-action:none;user-select:none;-webkit-user-select:none}
+.cropwrap img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+#cropBox{position:absolute;border:2px solid #fff;border-radius:6px;box-shadow:0 0 0 999px rgba(0,0,0,.45);cursor:move;touch-action:none}
+#cropHandle{position:absolute;right:-14px;bottom:-14px;width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid var(--acc);cursor:nwse-resize}
+.face.cut .top{height:42%;align-items:flex-start}
+.face .cutlogo{max-height:100%;max-width:70%;object-fit:contain;object-position:left top;filter:drop-shadow(0 1px 1px rgba(0,0,0,.15))}
+.face.cut{color:var(--ink,#fff)}
+.face.cut .cat,.face.cut .num{text-shadow:none}
 .hidden{display:none!important}
 </style>
 </head>
@@ -171,9 +179,12 @@ textarea.field{min-height:70px;resize:vertical}
     <input class="field" id="fText" autocomplete="off">
     <label>Colour</label>
     <div class="swatches" id="swatches"></div>
-    <label for="facePhoto">Photo of your real card (optional)</label>
-    <div class="row"><label class="btn" for="facePhoto" style="display:grid;place-items:center;flex:1;margin:0">Add card photo<input id="facePhoto" type="file" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"></label><button type="button" class="btn hidden" id="facePhotoDel">Remove photo</button></div>
-    <p class="note">Logos come from the shop's website. Add the website below if the logo is wrong or missing.</p>
+    <label>Make it look like your real card</label>
+    <div class="row"><label class="btn" id="facePhotoLbl" for="facePhoto" style="display:grid;place-items:center;flex:1;margin:0">Photograph your card<input id="facePhoto" type="file" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"></label><button type="button" class="btn hidden" id="facePhotoDel">Remove photo</button></div>
+    <p class="note" id="photoState"></p>
+    <div class="cropwrap hidden" id="cropWrap"><img id="cropImg" alt="Your card photo"><div id="cropBox" aria-label="Logo area, drag to move"><span id="cropHandle" aria-label="Drag to resize"></span></div></div>
+    <label class="check hidden" id="fPhotoFaceRow"><input type="checkbox" id="fPhotoFace"> Show my photo as the card instead</label>
+    <p class="note">Take the photo of the card front, filling the screen with the card. Without a photo, the logo comes from the shop's website.</p>
     <fieldset class="acct">
       <legend>Online account (optional)</legend>
       <label for="fSite">Shop website or account page</label>
@@ -232,6 +243,7 @@ textarea.field{min-height:70px;resize:vertical}
 <div class="toast" id="toast" role="status"><span id="toastTxt"></span><button id="toastUndo" class="hidden">Undo</button></div>
 
 <script src="detect.js"></script>
+<script src="cardphoto.js"></script>
 <script src="lib/bwip-js.min.js"></script>
 <script src="lib/html5-qrcode.min.js"></script>
 <script src="app.js"></script>

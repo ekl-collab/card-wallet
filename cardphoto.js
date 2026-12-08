@@ -1,0 +1,149 @@
+/* Card photo analysis: from a photo of a real card, works out its main colour,
+   a second colour, a readable text colour, and where its logo is, then cuts the
+   logo out with the card colour made transparent. Everything runs on the phone. */
+(function (root) {
+  const RATIO = 1.586; // bank card shape
+  const W = 720, H = Math.round(W / RATIO);
+
+  function loadImage(src) {
+    return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  }
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+  const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const hex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+
+  // Crop the photo to card shape (centre, cover) at a fixed size
+  function toCardCanvas(img) {
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    let iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    // Portrait photo of a landscape card: rotate so the card is landscape
+    if (ih > iw * 1.15) {
+      const t = document.createElement('canvas'); t.width = ih; t.height = iw;
+      const tg = t.getContext('2d'); tg.translate(ih, 0); tg.rotate(Math.PI / 2); tg.drawImage(img, 0, 0);
+      img = t; [iw, ih] = [ih, iw];
+    }
+    // Find the card in the photo (it differs from the table or background around it) and crop to it
+    const box = findCard(img, iw, ih);
+    const r = Math.max(W / box.w, H / box.h);
+    g.drawImage(img, box.x + (box.w - W / r) / 2, box.y + (box.h - H / r) / 2, W / r, H / r, 0, 0, W, H);
+    return cv;
+  }
+
+  function findCard(img, iw, ih) {
+    const S = 200, sw = S, sh = Math.max(20, Math.round(S * ih / iw));
+    const t = document.createElement('canvas'); t.width = sw; t.height = sh;
+    const tg = t.getContext('2d', { willReadFrequently: true }); tg.drawImage(img, 0, 0, sw, sh);
+    const d = tg.getImageData(0, 0, sw, sh).data, px = (x, y) => { const i = (y * sw + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+    // Background = average of the outer edge
+    const edge = [0, 0, 0]; let n = 0;
+    for (let x = 0; x < sw; x++) for (const y of [0, 1, sh - 2, sh - 1]) { const c = px(x, y); edge[0] += c[0]; edge[1] += c[1]; edge[2] += c[2]; n++; }
+    for (let y = 0; y < sh; y++) for (const x of [0, 1, sw - 2, sw - 1]) { const c = px(x, y); edge[0] += c[0]; edge[1] += c[1]; edge[2] += c[2]; n++; }
+    edge.forEach((v, i) => { edge[i] = v / n; });
+    const rows = new Array(sh).fill(0), cols = new Array(sw).fill(0);
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) if (dist(px(x, y), edge) > 45) { rows[y]++; cols[x]++; }
+    const span = (arr, len, need) => { let a = 0, b = arr.length - 1; while (a < b && arr[a] < need) a++; while (b > a && arr[b] < need) b--; return [a, b]; };
+    const [y0, y1] = span(rows, sw, sw * 0.3), [x0, x1] = span(cols, sh, sh * 0.3);
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    // Only trust it if it found a card-sized block that isn't the whole photo
+    if (bw * bh < sw * sh * 0.2 || (bw > sw * 0.97 && bh > sh * 0.97)) return { x: 0, y: 0, w: iw, h: ih };
+    const k = iw / sw, inset = 1;
+    return { x: (x0 + inset) * k, y: (y0 + inset) * k, w: (bw - 2 * inset) * k, h: (bh - 2 * inset) * k };
+  }
+
+  // Most common colours (coarse buckets), ignoring a thin border
+  function palette(data) {
+    const counts = new Map(), m = 0.05;
+    for (let y = Math.floor(H * m); y < H * (1 - m); y += 3) {
+      for (let x = Math.floor(W * m); x < W * (1 - m); x += 3) {
+        const i = (y * W + x) * 4, k = (data[i] >> 4) << 8 | (data[i + 1] >> 4) << 4 | (data[i + 2] >> 4);
+        const e = counts.get(k) || [0, 0, 0, 0]; e[0]++; e[1] += data[i]; e[2] += data[i + 1]; e[3] += data[i + 2]; counts.set(k, e);
+      }
+    }
+    return [...counts.values()].sort((a, b) => b[0] - a[0]).map((e) => [e[1] / e[0], e[2] / e[0], e[3] / e[0], e[0]]);
+  }
+
+  // Find the logo: the biggest block of "not background" in the card, preferring the top part
+  function findLogo(data, bg) {
+    const GX = 48, GY = Math.round(48 / RATIO), cw = W / GX, ch = H / GY, ink = [];
+    for (let gy = 0; gy < GY; gy++) {
+      for (let gx = 0; gx < GX; gx++) {
+        let n = 0, hit = 0;
+        for (let y = Math.floor(gy * ch); y < (gy + 1) * ch; y += 2) for (let x = Math.floor(gx * cw); x < (gx + 1) * cw; x += 2) {
+          const i = (y * W + x) * 4; n++; if (dist([data[i], data[i + 1], data[i + 2]], bg) > 70) hit++;
+        }
+        const edge = gx < 1 || gy < 1 || gx >= GX - 1 || gy >= GY - 1;
+        ink.push(!edge && hit / n > 0.1);
+      }
+    }
+    // Join nearby ink cells (gap of up to 2 cells) into groups
+    const seen = new Uint8Array(GX * GY), groups = [];
+    for (let s = 0; s < GX * GY; s++) {
+      if (!ink[s] || seen[s]) continue;
+      const q = [s]; seen[s] = 1; const g = { n: 0, x0: GX, y0: GY, x1: 0, y1: 0 };
+      while (q.length) {
+        const c = q.pop(), cx = c % GX, cy = (c / GX) | 0;
+        g.n++; g.x0 = Math.min(g.x0, cx); g.y0 = Math.min(g.y0, cy); g.x1 = Math.max(g.x1, cx); g.y1 = Math.max(g.y1, cy);
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const nx = cx + dx, ny = cy + dy, ni = ny * GX + nx;
+          if (nx >= 0 && ny >= 0 && nx < GX && ny < GY && ink[ni] && !seen[ni]) { seen[ni] = 1; q.push(ni); }
+        }
+      }
+      groups.push(g);
+    }
+    let best = null, bestScore = 0;
+    for (const g of groups) {
+      const w = g.x1 - g.x0 + 1, h = g.y1 - g.y0 + 1, cy = (g.y0 + g.y1) / 2 / GY;
+      if (g.n < 4 || w > GX * 0.92) continue;                 // specks, or full-width patterns
+      let score = g.n * (cy < 0.55 ? 1.6 : 1);                 // logos usually sit high
+      if (g.y1 / GY > 0.72 && w / h > 3) score *= 0.3;          // a barcode strip at the bottom
+      if (score > bestScore) { bestScore = score; best = g; }
+    }
+    if (!best) return { x: 0.06, y: 0.08, w: 0.45, h: 0.3 };
+    const pad = 0.6;
+    const x = Math.max(0, (best.x0 - pad) / GX), y = Math.max(0, (best.y0 - pad) / GY);
+    return { x, y, w: Math.min(1 - x, (best.x1 - best.x0 + 1 + 2 * pad) / GX), h: Math.min(1 - y, (best.y1 - best.y0 + 1 + 2 * pad) / GY) };
+  }
+
+  // Cut the logo out of the card photo, making the card colour see-through
+  function cutLogo(cv, bg, rect) {
+    const sx = Math.round(rect.x * W), sy = Math.round(rect.y * H);
+    const sw = Math.max(8, Math.round(rect.w * W)), sh = Math.max(8, Math.round(rect.h * H));
+    const scale = Math.min(1, 360 / Math.max(sw, sh));
+    const out = document.createElement('canvas'); out.width = Math.round(sw * scale); out.height = Math.round(sh * scale);
+    const g = out.getContext('2d', { willReadFrequently: true });
+    g.drawImage(cv, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    const img = g.getImageData(0, 0, out.width, out.height), d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const e = dist([d[i], d[i + 1], d[i + 2]], bg);
+      d[i + 3] = e < 45 ? 0 : e < 90 ? Math.round(255 * (e - 45) / 45) : 255;
+    }
+    g.putImageData(img, 0, 0);
+    return out.toDataURL('image/png');
+  }
+
+  async function analyse(src) {
+    const img = await loadImage(src);
+    const cv = toCardCanvas(img);
+    const data = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    const pal = palette(data);
+    const bg = pal[0].slice(0, 3);
+    const accent = (pal.find((c) => dist(c, bg) > 90) || [255, 255, 255]).slice(0, 3);
+    const ink = contrast(accent, bg) >= 3 ? accent : (lum(bg) > 0.45 ? [24, 22, 20] : [255, 255, 255]);
+    const rect = findLogo(data, bg);
+    return {
+      photo: cv.toDataURL('image/jpeg', 0.7), color: hex(bg), ink: hex(ink), rect,
+      logo: cutLogo(cv, bg, rect)
+    };
+  }
+  // Re-cut the logo after the person moves the box
+  async function recut(photo, colour, rect) {
+    const img = await loadImage(photo);
+    const cv = toCardCanvas(img);
+    const bg = [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16));
+    return cutLogo(cv, bg, rect);
+  }
+
+  root.CardPhoto = { analyse, recut, RATIO };
+})(this);
