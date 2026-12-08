@@ -1,5 +1,5 @@
 // Keeps the app working offline at the till: caches every file on install.
-const CACHE = 'cardwallet-v3';
+const CACHE = 'cardwallet-v4';
 const FILES = ['./', 'index.html', 'app.js', 'detect.js', 'cardphoto.js', 'lib/bwip-js.min.js', 'lib/html5-qrcode.min.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
@@ -12,7 +12,8 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const u = new URL(e.request.url);
   if (u.origin !== location.origin) return;
-  e.respondWith(fetch(e.request).then((r) => {
+  // no-cache: always check GitHub for a newer file so app updates arrive straight away
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((r) => {
     const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r;
   }).catch(() => caches.match(e.request, { ignoreSearch: true })));
 });
