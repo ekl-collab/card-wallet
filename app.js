@@ -184,30 +184,55 @@ function render() {
     .sort((a, b) => (b.used || b.created) - (a.used || a.created));
   $('empty').classList.toggle('hidden', cards.length > 0);
   $('search').classList.toggle('hidden', cards.length < 4);
-  $('stack').innerHTML = list.map((c, i) => `<div class="slot" style="--d:${Math.min(i, 6)}">${faceHTML(c, 'button')}</div>`).join('') || (cards.length ? '<p class="note">No cards match.</p>' : '');
+  $('stack').innerHTML = list.length
+    ? `<div class="stage">${list.map((c, i) => `<div class="slot" style="z-index:${i + 1}">${faceHTML(c, 'button')}</div>`).join('')}</div><div class="runway"></div>`
+    : (cards.length ? '<p class="note">No cards match.</p>' : '');
   wireLogos($('stack'));
-  depth();
+  layoutWave();
 }
 $('stack').addEventListener('click', (e) => { const b = e.target.closest('.face'); if (b) show(b.dataset.id); });
 $('search').addEventListener('input', render);
 
-// Scrolling: cards slide up over each other; the ones underneath sink back a little
-let depthQueued = false;
-function depth() {
-  depthQueued = false;
-  if ($('stack').classList.contains('grid')) return;
-  const slots = [...$('stack').children];
+/* ---------- wave scrolling ----------
+   Cards rest in a pile at the top and a pile below. Pulling the page moves a "focus" through
+   the list: the card at the focus opens fully, its neighbours half open, and as you keep
+   pulling it folds into the top pile while the next one opens, like a wave. */
+const STEP = 120;                       // pixels of scrolling per card
+let waveQueued = false, wave = null;
+const snaps = document.createElement('div'); snaps.id = 'snaps'; document.body.appendChild(snaps);
+function layoutWave() {
+  const st = $('stack'), stage = st.querySelector('.stage'), run = st.querySelector('.runway');
+  const grid = st.classList.contains('grid');
+  document.documentElement.classList.toggle('wavesnap', !grid && !!stage);
+  if (!stage || grid) { wave = null; snaps.innerHTML = ''; if (stage) stage.querySelectorAll('.slot').forEach((sl) => { sl.style.transform = ''; sl.firstElementChild.style.filter = ''; }); return; }
+  const slots = [...stage.children], n = slots.length;
+  const top = parseFloat(getComputedStyle(stage).top) || 0;
+  run.style.height = Math.max(0, n - 1) * STEP + 'px';
+  const start = st.getBoundingClientRect().top + scrollY - top;   // where the pile sticks to the top
+  wave = { slots, n, start, cardH: slots[0].offsetHeight };
+  snaps.innerHTML = '<i style="top:0"></i>' + slots.map((_, i) => `<i style="top:${Math.round(start + i * STEP)}px"></i>`).join('');
+  positionWave();
+}
+function positionWave() {
+  waveQueued = false;
+  if (!wave) return;
+  const { slots, n, start, cardH } = wave;
+  const f = Math.min(n - 1, Math.max(0, (scrollY - start) / STEP));
+  const OPEN = cardH + 14, TOP = 9, BELOW = Math.round(cardH * 0.3), W = 0.55;
+  // spacing after card j, given how far it is from the focus
+  const gap = (d) => { const base = d < 0 ? (d > -6 ? TOP : 0) : BELOW; return base + (OPEN - base) * Math.exp(-(d * d) / W); };
+  const raw = [0];
+  for (let j = 0; j < n - 1; j++) raw.push(raw[j] + gap(j - f));
+  const k = Math.floor(f), t = f - k, yF = raw[k] + t * ((raw[k + 1] ?? raw[k]) - raw[k]);
+  const shift = Math.min(f, 5) * TOP - yF;
   slots.forEach((sl, i) => {
-    const f = sl.firstElementChild, next = slots[i + 1];
-    if (!f || !next || !next.firstElementChild) { if (f) f.style.transform = f.style.filter = ''; return; }
-    const a = f.getBoundingClientRect(), b = next.firstElementChild.getBoundingClientRect();
-    const cover = Math.min(1, Math.max(0, (a.bottom - b.top) / a.height - 0.56) / 0.44);
-    f.style.transform = cover > 0 ? `scale(${1 - cover * 0.06})` : '';
-    f.style.filter = cover > 0 ? `brightness(${1 - cover * 0.3})` : '';
+    const depth = Math.max(0, Math.min(5, f - i));          // how deep in the top pile
+    sl.style.transform = `translate3d(0,${Math.max(0, raw[i] + shift).toFixed(1)}px,0) scale(${(1 - depth * 0.025).toFixed(3)})`;
+    sl.firstElementChild.style.filter = depth > 0.05 ? `brightness(${(1 - depth * 0.07).toFixed(3)})` : '';
   });
 }
-addEventListener('scroll', () => { if (!depthQueued) { depthQueued = true; requestAnimationFrame(depth); } }, { passive: true });
-addEventListener('resize', () => requestAnimationFrame(depth));
+addEventListener('scroll', () => { if (!waveQueued) { waveQueued = true; requestAnimationFrame(positionWave); } }, { passive: true });
+addEventListener('resize', () => requestAnimationFrame(layoutWave));
 const VIEWKEY = 'cardwallet.view';
 function setView(grid) {
   $('stack').classList.toggle('grid', grid);
@@ -216,7 +241,7 @@ function setView(grid) {
     ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="9" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/></svg>'
     : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>';
   try { localStorage.setItem(VIEWKEY, grid ? 'grid' : 'stack'); } catch (e) {}
-  requestAnimationFrame(depth);
+  requestAnimationFrame(layoutWave);
 }
 $('viewBtn').addEventListener('click', () => setView(!$('stack').classList.contains('grid')));
 try { if (localStorage.getItem(VIEWKEY) === 'grid') setView(true); } catch (e) {}
