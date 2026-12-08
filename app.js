@@ -10,6 +10,72 @@ let current = null;        // card shown full screen
 let scanner = null;
 let lastDeleted = null;
 
+/* ---------- password vault: AES-GCM, key from the passcode (PBKDF2) ---------- */
+const VKEY = 'cardwallet.vault.v1';
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64 = (u) => btoa(String.fromCharCode(...new Uint8Array(u)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+let vaultKey = null;
+function vaultMeta() { try { return JSON.parse(localStorage.getItem(VKEY) || 'null'); } catch (e) { return null; } }
+async function deriveKey(pass, salt) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, base,
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(key, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(text));
+  return { iv: b64(iv), ct: b64(ct) };
+}
+async function unseal(key, box) {
+  return dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.ct)));
+}
+// Resolves with the key, asking for (or creating) the passcode if needed; null if cancelled
+function getKey() {
+  if (vaultKey) return Promise.resolve(vaultKey);
+  if (!window.crypto || !crypto.subtle) { toast('Passwords need the app opened over https'); return Promise.resolve(null); }
+  const meta = vaultMeta(), creating = !meta;
+  $('passTitle').textContent = creating ? 'Choose a passcode' : 'Enter passcode';
+  $('passMsg').textContent = creating
+    ? 'This passcode locks your saved passwords. Use at least 6 characters. If you forget it, the saved passwords cannot be recovered.'
+    : 'Enter your passcode to see or save passwords.';
+  $('pass2Wrap').classList.toggle('hidden', !creating);
+  $('passGo').textContent = creating ? 'Set passcode' : 'Unlock';
+  $('pass1').value = ''; $('pass2').value = ''; $('passErr').textContent = '';
+  open('passSheet'); setTimeout(() => $('pass1').focus(), 60);
+  return new Promise((resolve) => { passResolve = resolve; passCreating = creating; });
+}
+let passResolve = null, passCreating = false;
+$('passForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const p1 = $('pass1').value;
+  try {
+    if (passCreating) {
+      if (p1.length < 6) { $('passErr').textContent = 'Use at least 6 characters.'; return; }
+      if (p1 !== $('pass2').value) { $('passErr').textContent = 'The two passcodes do not match.'; return; }
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const key = await deriveKey(p1, salt);
+      localStorage.setItem(VKEY, JSON.stringify({ salt: b64(salt), check: await seal(key, 'cardwallet') }));
+      vaultKey = key;
+    } else {
+      $('passErr').textContent = 'Checking…';
+      const meta = vaultMeta();
+      const key = await deriveKey(p1, unb64(meta.salt));
+      try { if (await unseal(key, meta.check) !== 'cardwallet') throw 0; } catch (x) { $('passErr').textContent = 'Wrong passcode.'; return; }
+      vaultKey = key;
+    }
+  } catch (err) { $('passErr').textContent = 'Could not set up the passcode on this device.'; return; }
+  const r = passResolve; passResolve = null; closeSheet('passSheet'); r && r(vaultKey);
+});
+// Lock again whenever the app goes to the background
+document.addEventListener('visibilitychange', () => { if (document.hidden) { vaultKey = null; hidePw(); } });
+function hidePw() { const v = document.querySelector('#showKv [data-pwval]'); if (v) v.textContent = '••••••••'; }
+function normSite(u) {
+  u = (u || '').trim(); if (!u) return '';
+  if (!/^[a-z]+:/i.test(u)) u = 'https://' + u;
+  try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch (e) { return ''; }
+}
+
 function load() {
   try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
 }
@@ -21,6 +87,50 @@ try { navigator.storage && navigator.storage.persist && navigator.storage.persis
 function colourFor(name) {
   let h = 0; for (const c of name || 'x') h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return COLOURS[h % COLOURS.length];
+}
+
+/* ---------- logos and card faces ---------- */
+function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+// Which website to take the logo from: the card's website, a web link in the code, or a guess from the name
+function logoDomain(c) {
+  if (c.logoOff) return '';
+  const fromUrl = hostOf(c.site) || (/^https?:/i.test(c.text) ? hostOf(c.text) : '');
+  if (fromUrl) return fromUrl;
+  const slug = (c.name || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+  return slug.length >= 3 ? slug + '.com' : '';
+}
+function logoSrcs(d) {
+  return d ? ['https://www.google.com/s2/favicons?domain=' + encodeURIComponent(d) + '&sz=256',
+              'https://icons.duckduckgo.com/ip3/' + encodeURIComponent(d) + '.ico'] : [];
+}
+// Try each logo source in turn; tiny or missing images fall back to the shop's first letter
+function wireLogos(root) {
+  root.querySelectorAll('img[data-srcs]').forEach((img) => {
+    const srcs = JSON.parse(img.dataset.srcs); let i = 0;
+    const next = () => { if (i < srcs.length) img.src = srcs[i++]; else img.replaceWith(document.createTextNode(img.alt)); };
+    img.onerror = next;
+    img.onload = () => { if (img.naturalWidth && img.naturalWidth < 32) next(); };
+    img.removeAttribute('data-srcs'); next();
+  });
+}
+function lastDigits(c) {
+  if (c.category === 'wifi') return 'Wi-Fi';
+  if (/^https?:/i.test(c.text)) return hostOf(c.text);
+  const t = c.text.replace(/\s/g, '');
+  return t.length > 8 ? '•••• ' + t.slice(-4) : t;
+}
+const okColour = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
+function faceHTML(c, tag) {
+  const letter = esc((c.name || '?').trim().charAt(0).toUpperCase());
+  const srcs = logoSrcs(logoDomain(c));
+  const logo = srcs.length ? `<img alt="${letter}" data-srcs='${esc(JSON.stringify(srcs))}' referrerpolicy="no-referrer">` : letter;
+  const photo = c.photo && /^data:image\/(jpeg|png|webp);base64,/.test(c.photo);
+  const style = `--c:${okColour(c.color) ? c.color : '#2d2d2d'}` + (photo ? `;--img:url('${c.photo}')` : '');
+  return `<${tag || 'div'} class="face${photo ? ' photo' : ''}" style="${style}"${tag === 'button' ? ` data-id="${esc(c.id)}" aria-label="${esc(c.name)}"` : ''}>
+    ${c.fav ? '<span class="fav">Opens first</span>' : ''}
+    <div class="top"><div class="lg">${logo}</div><div class="nm">${esc(c.name || 'New card')}</div></div>
+    <div class="bot"><div><div class="cat">${esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
+    <div class="num">${esc(lastDigits(c))}</div></div></${tag || 'div'}>`;
 }
 
 /* ---------- drawing a code ---------- */
@@ -53,21 +163,23 @@ function render() {
     .sort((a, b) => (b.used || b.created) - (a.used || a.created));
   $('empty').classList.toggle('hidden', cards.length > 0);
   $('search').classList.toggle('hidden', cards.length < 4);
-  $('stack').innerHTML = list.map((c) => `
-    <button class="card" data-id="${esc(c.id)}" style="background:${esc(c.color)}">
-      <div class="top"><div class="logo">${esc((c.name || '?').trim().charAt(0).toUpperCase())}</div>
-      <div class="nm">${esc(c.name)}</div><div class="cat">${esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
-      <div class="num">${esc(c.category === 'wifi' ? 'Wi-Fi network' : c.text)}</div>
-    </button>`).join('') || (cards.length ? '<p class="note">No cards match.</p>' : '');
+  $('stack').innerHTML = list.map((c) => `<div class="slot">${faceHTML(c, 'button')}</div>`).join('') || (cards.length ? '<p class="note">No cards match.</p>' : '');
+  wireLogos($('stack'));
 }
-$('stack').addEventListener('click', (e) => { const b = e.target.closest('.card'); if (b) show(b.dataset.id); });
+$('stack').addEventListener('click', (e) => { const b = e.target.closest('.face'); if (b) show(b.dataset.id); });
 $('search').addEventListener('input', render);
 
 /* ---------- sheets ---------- */
 function open(id) { $(id).classList.add('open'); document.body.style.overflow = 'hidden'; }
-function close(id) {
-  $(id).classList.remove('open'); document.body.style.overflow = '';
+function closeSheet(id) {
+  $(id).classList.remove('open');
+  if (!document.querySelector('.sheet.open')) document.body.style.overflow = '';
   if (id === 'addSheet') stopCam();
+  if (id === 'showSheet' && location.hash) history.replaceState(null, '', location.pathname + location.search);
+}
+function close(id) {
+  closeSheet(id);
+  if (id === 'passSheet' && passResolve) { const r = passResolve; passResolve = null; r(null); }
 }
 document.querySelectorAll('.sheet').forEach((s) => {
   s.addEventListener('click', (e) => { if (e.target === s || e.target.closest('[data-close]')) close(s.id); });
@@ -161,6 +273,10 @@ function review(r, existing) {
   $('addTitle').textContent = existing ? 'Edit card' : (dup ? 'Already saved as ' + dup.name : 'Check the details');
   $('fName').value = draft.name; $('fCat').value = draft.category; $('fFmt').value = draft.format;
   $('fText').value = draft.text; $('fNote').value = draft.note || '';
+  $('fSite').value = draft.site || (r.url && r.category !== 'menu' ? r.url : '');
+  $('fLogin').value = draft.login || ''; $('fPw').value = '';
+  $('fPw').placeholder = draft.pw ? 'Saved. Type a new one to change it' : 'Locked with your passcode';
+  $('fFav').checked = !!draft.fav;
   $('revHint').textContent = r.hint || (r.url ? 'This code opens a web page. The card will show the QR code and a button to open the link.' : '');
   swatches();
   $('pick').classList.add('hidden'); $('review').classList.remove('hidden');
@@ -168,29 +284,69 @@ function review(r, existing) {
   if (!draft.name) setTimeout(() => $('fName').focus(), 80);
 }
 function swatches() {
-  $('swatches').innerHTML = COLOURS.map((c) => `<button type="button" aria-label="Colour ${c}" aria-pressed="${c === draft.color}" data-c="${c}" style="background:${c}"></button>`).join('');
+  const list = COLOURS.includes(draft.color) || !okColour(draft.color) ? COLOURS : [draft.color, ...COLOURS];
+  $('swatches').innerHTML = list.map((c) => `<button type="button" aria-label="Colour ${c}" aria-pressed="${c === draft.color}" data-c="${c}" style="background:${c}"></button>`).join('');
 }
-$('swatches').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) { draft.color = b.dataset.c; swatches(); } });
+$('swatches').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) { draft.color = b.dataset.c; swatches(); updateFace(); } });
 
 function updatePreview() {
   draft.text = $('fText').value.trim(); draft.format = $('fFmt').value;
   const problem = Detect.validate(draft.text, draft.format);
   $('revErr').textContent = problem || '';
   drawCode($('preview'), draft, false);
+  updateFace();
 }
+function updateFace() {
+  if (!draft) return;
+  const tmp = { ...draft, name: $('fName').value.trim() || draft.name, category: $('fCat').value, site: normSite($('fSite').value) || draft.site, fav: $('fFav').checked };
+  $('prevFace').innerHTML = faceHTML(tmp); wireLogos($('prevFace'));
+  $('facePhotoDel').classList.toggle('hidden', !draft.photo);
+}
+let faceT;
+['fName', 'fSite', 'fCat', 'fFav'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(faceT); faceT = setTimeout(updateFace, 350); }));
+$('fFav').addEventListener('change', updateFace);
+// Photo of the real card: shrink it, keep it on the phone, and take the card colour from it
+$('facePhoto').addEventListener('change', (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const W = 640, H = Math.round(W / 1.586), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d'), r = Math.max(W / img.width, H / img.height);
+    g.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r);
+    const px = g.getImageData(0, 0, W, H).data; let R = 0, G = 0, B = 0, n = 0;
+    for (let i = 0; i < px.length; i += 400) { R += px[i]; G += px[i + 1]; B += px[i + 2]; n++; }
+    if (!draft.photo) draft.colorBefore = draft.color;
+    draft.color = '#' + [R, G, B].map((v) => Math.round(v / n * 0.8).toString(16).padStart(2, '0')).join('');
+    draft.photo = cv.toDataURL('image/jpeg', 0.72);
+    URL.revokeObjectURL(img.src); swatches(); updateFace();
+  };
+  img.onerror = () => toast('Could not read that photo');
+  img.src = URL.createObjectURL(f);
+});
+$('facePhotoDel').addEventListener('click', () => { delete draft.photo; if (draft.colorBefore) draft.color = draft.colorBefore; delete draft.colorBefore; swatches(); updateFace(); });
 ['fText', 'fFmt'].forEach((id) => $(id).addEventListener('input', updatePreview));
 $('revBack').addEventListener('click', () => {
   if (cards.some((c) => c.id === draft.id)) { close('addSheet'); show(draft.id); return; }
   $('review').classList.add('hidden'); $('pick').classList.remove('hidden'); $('addTitle').textContent = 'Add a code'; setTab('cam');
 });
 
-$('review').addEventListener('submit', (e) => {
+$('review').addEventListener('submit', async (e) => {
   e.preventDefault();
   updatePreview();
   const name = $('fName').value.trim();
   if (!name) { $('revErr').textContent = 'Give the card a name so you can find it.'; $('fName').focus(); return; }
   if (Detect.validate(draft.text, draft.format)) { $('fText').focus(); return; }
-  Object.assign(draft, { name, category: $('fCat').value, note: $('fNote').value.trim() });
+  const siteIn = $('fSite').value.trim(), site = normSite(siteIn);
+  if (siteIn && !site) { $('revErr').textContent = 'The website address does not look right.'; $('fSite').focus(); return; }
+  const pw = $('fPw').value;
+  if (pw) {
+    const key = await getKey();
+    if (!key) { $('revErr').textContent = 'The password was not saved. Set or enter your passcode to save it.'; return; }
+    draft.pw = await seal(key, pw); $('fPw').value = '';
+  }
+  delete draft.colorBefore;
+  Object.assign(draft, { name, category: $('fCat').value, note: $('fNote').value.trim(), site, login: $('fLogin').value.trim(), fav: $('fFav').checked });
+  if (draft.fav) cards.forEach((c) => { if (c.id !== draft.id) c.fav = false; });
   const i = cards.findIndex((c) => c.id === draft.id);
   if (i >= 0) cards[i] = draft; else cards.push(draft);
   save(); render(); close('addSheet');
@@ -202,12 +358,12 @@ function show(id) {
   current = cards.find((c) => c.id === id);
   if (!current) return;
   current.used = Date.now(); current.uses = (current.uses || 0) + 1; save();
-  $('showTop').style.background = current.color;
   $('showName').textContent = current.name;
-  $('showCat').textContent = Detect.CATEGORIES[current.category] || 'Code';
+  $('showFace').innerHTML = faceHTML(current); wireLogos($('showFace'));
   drawCode($('showCode'), current, true);
   const r = Detect.analyse(current.text, current.format);
   const acts = [];
+  if (current.site && current.site !== r.url) acts.push(`<a class="btn pri" style="display:grid;place-items:center;text-decoration:none" href="${esc(current.site)}" target="_blank" rel="noopener">Open website</a>`);
   if (r.url) acts.push(`<a class="btn pri" style="display:grid;place-items:center;text-decoration:none" href="${esc(r.url)}" target="_blank" rel="noopener">Open link</a>`);
   if (r.category === 'wifi' && r.details.password) acts.push('<button class="btn pri" data-copy="pw">Copy Wi-Fi password</button>');
   acts.push('<button class="btn" data-copy="text">Copy number</button>');
@@ -216,15 +372,30 @@ function show(id) {
     ['Added', new Date(current.created).toLocaleDateString()]];
   if (r.category === 'wifi') kv.unshift(['Network', r.details.ssid], ['Password', r.details.password || 'None']);
   if (current.note) kv.unshift(['Note', current.note]);
-  $('showKv').innerHTML = kv.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+  const acct = [];
+  if (current.login) acct.push(`<div><span>Login</span><span class="val">${esc(current.login)}<button data-copy="login">Copy</button></span></div>`);
+  if (current.pw) acct.push(`<div><span>Password</span><span class="val"><span data-pwval>••••••••</span><button data-pw="show">Show</button><button data-pw="copy">Copy</button></span></div>`);
+  $('showKv').innerHTML = acct.join('') + kv.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+  history.replaceState(null, '', '#' + current.id);
   render();
   open('showSheet');
 }
 $('showActs').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-copy]'); if (!b || !current) return;
   const r = Detect.analyse(current.text, current.format);
-  const v = b.dataset.copy === 'pw' ? r.details.password : current.text;
+  const v = b.dataset.copy === 'pw' ? r.details.password : b.dataset.copy === 'login' ? current.login : current.text;
   try { await navigator.clipboard.writeText(v); toast('Copied'); } catch (err) { toast('Copy is not allowed here'); }
+});
+$('showKv').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b || !current) return;
+  if (b.dataset.copy === 'login') { try { await navigator.clipboard.writeText(current.login); toast('Login copied'); } catch (x) { toast('Copy is not allowed here'); } return; }
+  if (!b.dataset.pw || !current.pw) return;
+  const card = current;
+  const key = await getKey(); if (!key || current !== card) return;
+  let pw;
+  try { pw = await unseal(key, card.pw); } catch (x) { toast('This password was saved with a different passcode'); return; }
+  if (b.dataset.pw === 'show') { const v = document.querySelector('#showKv [data-pwval]'); if (v) v.textContent = pw; }
+  else { try { await navigator.clipboard.writeText(pw); toast('Password copied'); } catch (x) { const v = document.querySelector('#showKv [data-pwval]'); if (v) v.textContent = pw; toast('Copy is blocked here, so the password is shown'); } }
 });
 $('editBtn').addEventListener('click', () => {
   const c = current; close('showSheet'); open('addSheet'); review(Detect.analyse(c.text, c.format), c);
@@ -250,7 +421,7 @@ $('toastUndo').addEventListener('click', () => {
 
 /* ---------- backup ---------- */
 $('menuBtn').addEventListener('click', () => { $('bkMsg').textContent = cards.length + ' cards on this phone.'; open('menuSheet'); });
-const backupText = () => JSON.stringify({ app: 'cardwallet', version: 1, saved: new Date().toISOString(), cards });
+const backupText = () => JSON.stringify({ app: 'cardwallet', version: 2, saved: new Date().toISOString(), vault: vaultMeta(), cards });
 $('copyBk').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(backupText()); $('bkMsg').textContent = 'Backup copied. Paste it into Notes or an email to yourself.'; }
   catch (e) { $('bkIn').value = backupText(); $('bkMsg').textContent = 'Copy is blocked here, so the backup is in the box above. Select it and copy it.'; }
@@ -265,17 +436,24 @@ $('restoreBtn').addEventListener('click', () => {
   try {
     const data = JSON.parse($('bkIn').value);
     const list = Array.isArray(data) ? data : data.cards;
-    let added = 0;
+    let added = 0, droppedPw = 0;
+    const mine = vaultMeta(), theirs = data && data.vault;
+    if (!mine && theirs && theirs.salt && theirs.check) localStorage.setItem(VKEY, JSON.stringify(theirs));
+    const pwOk = !theirs || !mine || mine.salt === theirs.salt;
     for (const c of list || []) {
       if (!c || typeof c.text !== 'string' || !Detect.FORMATS[c.format]) continue;
       if (cards.some((x) => x.id === c.id || (x.text === c.text && x.format === c.format))) continue;
       cards.push({ id: String(c.id || 'c' + Date.now() + added), name: String(c.name || 'Card'), text: c.text, format: c.format,
-        category: Detect.CATEGORIES[c.category] ? c.category : 'other', color: COLOURS.includes(c.color) ? c.color : colourFor(c.name),
-        note: String(c.note || ''), created: +c.created || Date.now(), used: +c.used || 0, uses: +c.uses || 0 });
+        category: Detect.CATEGORIES[c.category] ? c.category : 'other', color: okColour(c.color) ? c.color : colourFor(c.name),
+        photo: typeof c.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(c.photo) ? c.photo : undefined,
+        note: String(c.note || ''), created: +c.created || Date.now(), used: +c.used || 0, uses: +c.uses || 0,
+        site: normSite(c.site), login: String(c.login || ''), fav: false,
+        pw: pwOk && c.pw && typeof c.pw.iv === 'string' && typeof c.pw.ct === 'string' ? { iv: c.pw.iv, ct: c.pw.ct } : undefined });
+      if (c.pw && !pwOk) droppedPw++;
       added++;
     }
     save(); render(); $('bkIn').value = '';
-    $('bkMsg').textContent = added + ' cards restored.';
+    $('bkMsg').textContent = added + ' cards restored.' + (droppedPw ? ' ' + droppedPw + ' passwords were skipped because this phone already has a different passcode.' : '');
   } catch (e) { $('bkMsg').textContent = 'That does not look like a backup from this app.'; }
 });
 
@@ -292,4 +470,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
 }
 render();
+// Open straight to a card: a home screen shortcut (#id) wins, then the favourite card
+{
+  const want = location.hash.slice(1), fav = cards.find((c) => c.fav);
+  if (want && cards.some((c) => c.id === want)) show(want); else if (fav) show(fav.id);
+}
 }

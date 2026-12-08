@@ -10,6 +10,16 @@ Tap a card to show the code full screen at the till. Works offline once installe
 - It sorts codes into loyalty card, coupon, gift card, menu or order link, link, Wi-Fi, ticket and contact,
   and guesses the shop name from web links. Typed numbers are checked (EAN/UPC check digit).
 
+## Shop accounts, logos and quick open
+- Each card can hold the shop's website (Open website button), your email or username, and a password.
+- Passwords are encrypted on the phone (AES-256, key made from your passcode with PBKDF2). They are never stored
+  as plain text, backups only contain the encrypted version, and they lock again when you leave the app.
+  If you forget the passcode, the saved passwords can't be recovered.
+- Logos come from the shop's website via Google's and DuckDuckGo's public icon services (only the shop's web address is sent).
+  If no logo is found, the card shows the shop's first letter. You can also add a photo of your real card as the card face.
+- Tick "Open this card first" to have the app open straight to that card. Each card also has its own link
+  (the page address while the card is open), which you can add to the Home Screen as a shortcut.
+
 ## Put it on your iPhone
 The camera only works when the app is served over https. Pick one:
 1. **Netlify Drop** (no code): go to https://app.netlify.com/drop, sign in, drag this whole folder onto the page.

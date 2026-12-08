@@ -2,7 +2,6 @@
   "name": "Card Wallet",
   "short_name": "Cards",
   "description": "Keep every store and restaurant QR code and barcode in one place.",
-  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f3f1ec",

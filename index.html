@@ -36,16 +36,27 @@ h1{font-size:34px;line-height:1.05;margin:0;flex:1;letter-spacing:-.02em}
 .icon-btn svg{width:20px;height:20px}
 .search{width:100%;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 14px;font-size:16px;margin-bottom:18px}
 .stack{display:grid;padding-bottom:40px}
-.card{position:relative;height:200px;margin-bottom:-132px;border:0;border-radius:var(--r);padding:16px 18px;text-align:left;color:#fff;
- box-shadow:0 -1px 0 rgba(255,255,255,.25) inset,0 10px 24px -12px rgba(0,0,0,.45);transition:transform .25s ease;display:flex;flex-direction:column;overflow:hidden}
-.card:last-child{margin-bottom:0}
-.card:hover,.card:focus-visible{transform:translateY(-6px)}
-.card .top{display:flex;align-items:center;gap:10px}
-.card .logo{width:34px;height:34px;border-radius:9px;background:rgba(255,255,255,.22);display:grid;place-items:center;font-weight:700;font-size:17px;flex:none}
-.card .nm{font-weight:650;font-size:18px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card .cat{font-size:13px;opacity:.85;white-space:nowrap}
-.card .num{margin-top:auto;font:500 15px/1.2 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.06em;opacity:.9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.card::after{content:"";position:absolute;inset:0;background:linear-gradient(160deg,rgba(255,255,255,.18),transparent 45%);pointer-events:none}
+/* stacked like a real wallet: each card peeks out, the last shows in full */
+.slot{height:66px;position:relative}
+.slot:last-child{height:auto}
+.slot>.face{width:100%;border:0;cursor:pointer;transition:transform .25s ease}
+.slot:not(:last-child)>.face:hover,.slot>.face:focus-visible{transform:translateY(-8px)}
+.face{--c:#2d2d2d;position:relative;display:flex;flex-direction:column;aspect-ratio:1.586;border-radius:16px;padding:16px 18px;text-align:left;color:#fff;overflow:hidden;isolation:isolate;
+ background:radial-gradient(130% 100% at 100% 0%,rgba(255,255,255,.24),transparent 55%),radial-gradient(90% 80% at 0% 100%,rgba(0,0,0,.28),transparent 60%),var(--c);
+ box-shadow:0 1px 0 rgba(255,255,255,.3) inset,0 0 0 1px rgba(0,0,0,.06) inset,0 14px 30px -14px rgba(0,0,0,.55),0 2px 6px -2px rgba(0,0,0,.25)}
+.face::before{content:"";position:absolute;inset:0;z-index:-1;opacity:.5;
+ background:repeating-linear-gradient(115deg,rgba(255,255,255,.05) 0 2px,transparent 2px 7px),linear-gradient(200deg,transparent 40%,rgba(255,255,255,.12) 52%,transparent 64%)}
+.face.photo{background:#222 var(--img) center/cover no-repeat}
+.face.photo::before{opacity:1;background:linear-gradient(180deg,rgba(0,0,0,.45),transparent 38%,transparent 60%,rgba(0,0,0,.55))}
+.face .top{display:flex;align-items:center;gap:12px}
+.face .lg{width:46px;height:46px;border-radius:12px;background:#fff;display:grid;place-items:center;flex:none;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,.18);color:var(--c);font-weight:800;font-size:22px}
+.face .lg img{width:100%;height:100%;object-fit:contain;padding:5px}
+.face .nm{font-weight:700;font-size:20px;line-height:1.15;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.25)}
+.face .bot{margin-top:auto;display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.face .cat{font-size:13px;font-weight:600;opacity:.9;text-transform:none}
+.face .num{font:600 15px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.12em;opacity:.95;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.3)}
+.face .mini{width:54px;height:22px;border-radius:4px;background:repeating-linear-gradient(90deg,#fff 0 2px,transparent 2px 3px,#fff 3px 4px,transparent 4px 6px);opacity:.75}
+.face .fav{position:absolute;top:14px;right:16px;font-size:12px;font-weight:700;background:rgba(255,255,255,.22);padding:3px 8px;border-radius:20px}
 .empty{background:var(--panel);border:1px dashed var(--line);border-radius:var(--r);padding:28px 22px;text-align:center;color:var(--mute)}
 .empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
 .fab{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 22px);height:56px;padding:0 28px;border-radius:28px;border:0;background:var(--acc);color:var(--accInk);font-weight:650;font-size:17px;box-shadow:0 10px 24px -8px rgba(232,73,43,.6);display:flex;align-items:center;gap:8px;z-index:5}
@@ -60,7 +71,7 @@ h1{font-size:34px;line-height:1.05;margin:0;flex:1;letter-spacing:-.02em}
 .panel{position:absolute;left:0;right:0;bottom:0;max-height:94vh;overflow:auto;background:var(--bg);border-radius:22px 22px 0 0;
  padding:10px max(16px,env(safe-area-inset-left)) calc(env(safe-area-inset-bottom) + 22px);max-width:560px;margin:0 auto;animation:up .25s ease}
 @keyframes up{from{transform:translateY(40px);opacity:.4}}
-@media (prefers-reduced-motion:reduce){.panel{animation:none}.card{transition:none}}
+@media (prefers-reduced-motion:reduce){.panel{animation:none}.slot>.face{transition:none}}
 .grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 12px}
 .ph{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .ph h2{margin:0;font-size:22px;flex:1}
@@ -85,9 +96,10 @@ textarea.field{min-height:70px;resize:vertical}
 .codebox .txt{font:500 15px/1.3 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.05em;word-break:break-all;text-align:center}
 /* show view */
 .show .panel{padding-top:0;overflow-x:hidden}
-.showtop{margin:0 calc(-1 * max(16px,env(safe-area-inset-left))) 16px;padding:22px 20px 26px;color:#fff;border-radius:22px 22px 0 0}
-.showtop h2{margin:6px 0 0;font-size:28px;line-height:1.1}
-.showtop .cat{opacity:.85;font-size:14px}
+.showbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 0 12px}
+.showbar h2{margin:0;font-size:22px;line-height:1.15;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#showFace{margin-bottom:14px}
+.prevface{margin-bottom:12px}
 .big canvas{width:100%}
 .big.twoD canvas{width:min(78vw,320px)}
 .kv{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:4px 14px;margin:14px 0}
@@ -95,6 +107,13 @@ textarea.field{min-height:70px;resize:vertical}
 .kv div:last-child{border:0}.kv span{color:var(--mute)}.kv b{font-weight:600;text-align:right;overflow-wrap:anywhere}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 92px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;display:none;gap:14px;align-items:center;z-index:20;font-size:15px;max-width:92vw}
 .toast.on{display:flex}.toast button{background:none;border:0;color:var(--acc);font-weight:700;min-height:32px}
+.acct{border:1px solid var(--line);border-radius:14px;padding:4px 14px 10px;margin:16px 0 0;background:var(--panel)}
+.acct legend{font-weight:650;padding:0 6px}
+.acct .field{background:var(--bg)}
+.check{display:flex;align-items:center;gap:10px;font-weight:600;min-height:44px;margin-top:12px}
+.check input{width:22px;height:22px;accent-color:var(--acc)}
+.kv button{background:none;border:0;color:var(--acc);font-weight:650;padding:0 0 0 10px;min-height:28px}
+.kv .val{display:flex;align-items:center;justify-content:flex-end;gap:4px;font-weight:600;overflow-wrap:anywhere;text-align:right}
 .hidden{display:none!important}
 </style>
 </head>
@@ -138,6 +157,7 @@ textarea.field{min-height:70px;resize:vertical}
     </div>
   </div>
   <form id="review" class="hidden" novalidate>
+    <div class="prevface" id="prevFace"></div>
     <div class="codebox" id="preview"></div>
     <p class="err" id="revErr"></p>
     <p class="note" id="revHint"></p>
@@ -151,6 +171,20 @@ textarea.field{min-height:70px;resize:vertical}
     <input class="field" id="fText" autocomplete="off">
     <label>Colour</label>
     <div class="swatches" id="swatches"></div>
+    <label for="facePhoto">Photo of your real card (optional)</label>
+    <div class="row"><label class="btn" for="facePhoto" style="display:grid;place-items:center;flex:1;margin:0">Add card photo<input id="facePhoto" type="file" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"></label><button type="button" class="btn hidden" id="facePhotoDel">Remove photo</button></div>
+    <p class="note">Logos come from the shop's website. Add the website below if the logo is wrong or missing.</p>
+    <fieldset class="acct">
+      <legend>Online account (optional)</legend>
+      <label for="fSite">Shop website or account page</label>
+      <input class="field" id="fSite" type="url" inputmode="url" autocomplete="off" placeholder="e.g. https://www.lindex.com/my-account">
+      <label for="fLogin">Email or username</label>
+      <input class="field" id="fLogin" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="you@example.com">
+      <label for="fPw">Password</label>
+      <input class="field" id="fPw" type="password" autocomplete="new-password" placeholder="Locked with your passcode">
+      <p class="note" id="pwNote">Passwords are locked with a passcode you choose. Nobody can read them without it, including from a backup.</p>
+    </fieldset>
+    <label class="check"><input type="checkbox" id="fFav"> Open this card first when the app starts</label>
     <label for="fNote">Note (optional)</label>
     <textarea class="field" id="fNote" placeholder="PIN, expiry date, what it is for"></textarea>
     <div class="row" style="margin-top:16px"><button type="button" class="btn" id="revBack">Back</button><button class="btn pri" type="submit" id="saveBtn">Save card</button></div>
@@ -159,7 +193,8 @@ textarea.field{min-height:70px;resize:vertical}
 
 <!-- Show sheet -->
 <div class="sheet show" id="showSheet" role="dialog" aria-modal="true" aria-labelledby="showName"><div class="panel">
-  <div class="showtop" id="showTop"><div class="row" style="justify-content:space-between;align-items:center"><span class="cat" id="showCat"></span><button class="btn" data-close style="flex:none;background:rgba(255,255,255,.2);border:0;color:#fff">Done</button></div><h2 id="showName"></h2></div>
+  <div class="showbar"><h2 id="showName"></h2><button class="btn pri" data-close style="flex:none">Done</button></div>
+  <div id="showFace"></div>
   <div class="codebox big" id="showCode"></div>
   <p class="note" style="text-align:center">Turn your screen brightness up so the till scanner reads it first time.</p>
   <div class="row" id="showActs"></div>
@@ -178,6 +213,20 @@ textarea.field{min-height:70px;resize:vertical}
   <div class="row" style="margin-top:10px"><button class="btn pri" id="restoreBtn">Restore and merge</button></div>
   <p class="note" id="bkMsg"></p>
   <p class="note" id="installNote">To install on iPhone: open this page in Safari, tap Share, then Add to Home Screen.</p>
+</div></div>
+
+<!-- Passcode sheet -->
+<div class="sheet" id="passSheet" role="dialog" aria-modal="true" aria-labelledby="passTitle"><div class="panel">
+  <div class="grab"></div>
+  <form id="passForm" novalidate>
+    <div class="ph"><h2 id="passTitle">Enter passcode</h2><button type="button" class="btn" data-close>Cancel</button></div>
+    <p class="note" id="passMsg"></p>
+    <label for="pass1">Passcode</label>
+    <input class="field" id="pass1" type="password" autocomplete="off">
+    <div id="pass2Wrap"><label for="pass2">Type it again</label><input class="field" id="pass2" type="password" autocomplete="off"></div>
+    <p class="err" id="passErr"></p>
+    <button class="btn pri" style="width:100%;margin-top:8px" type="submit" id="passGo">Unlock</button>
+  </form>
 </div></div>
 
 <div class="toast" id="toast" role="status"><span id="toastTxt"></span><button id="toastUndo" class="hidden">Undo</button></div>
