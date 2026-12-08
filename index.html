@@ -128,7 +128,7 @@ textarea.field{min-height:70px;resize:vertical}
 .camrow .btn{flex:1}
 /* list views */
 /* wave stack: a fixed stage; cards are moved only with transforms */
-.stack .stage{position:relative;height:70vh;overflow:visible;touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:contain}
+.stack .stage{position:relative;z-index:0;isolation:isolate;height:70vh;overflow:visible;touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:contain}
 .stack .stage .slot{position:absolute;left:0;right:0;top:0;transform-origin:50% 0;will-change:transform;backface-visibility:hidden;border-radius:16px}
 .stack .stage .slot .face{-webkit-touch-callout:none;-webkit-user-drag:none}
 .stack .runway{display:none}
@@ -304,10 +304,10 @@ textarea.field{min-height:70px;resize:vertical}
 
 <div class="toast" id="toast" role="status"><span id="toastTxt"></span><button id="toastUndo" class="hidden">Undo</button></div>
 
-<script src="detect.js?v=15"></script>
-<script src="cardphoto.js?v=15"></script>
+<script src="detect.js?v=16"></script>
+<script src="cardphoto.js?v=16"></script>
 <script src="lib/bwip-js.min.js"></script>
 <script src="lib/html5-qrcode.min.js"></script>
-<script src="app.js?v=15"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
