@@ -229,7 +229,15 @@ textarea.field{min-height:70px;resize:vertical}
       <div class="row" style="margin-top:10px"><button type="button" class="btn" id="autoLogo">Find logo</button><button type="button" class="btn" id="noLogo">No logo</button></div>
     </div>
     <label class="check hidden" id="fPhotoFaceRow"><input type="checkbox" id="fPhotoFace"> Show my photo as the card instead</label>
-    <label class="check hidden" id="fTouchRow"><input type="checkbox" id="fTouch" checked> Clean up the photo automatically (cut out, straighten, even out light)</label>
+    <div class="hidden" id="fTouchRow" style="margin-top:12px">
+      <div style="font-weight:600;margin-bottom:6px">Photo look</div>
+      <div class="tabs" role="tablist" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        <button type="button" role="tab" data-plook="flat" aria-selected="true">Flat</button>
+        <button type="button" role="tab" data-plook="clean" aria-selected="false">Clean</button>
+        <button type="button" role="tab" data-plook="original" aria-selected="false">Original</button>
+      </div>
+      <p class="note" id="plookNote">Flat redraws the card in clean, even colours, like a printed version. Clean is your photo tidied up. All are cut out of the background and straightened.</p>
+    </div>
     <p class="note">Take the photo of the card front, filling the screen with the card. Without a photo, the logo comes from the shop's website.</p>
     <fieldset class="acct">
       <legend>Online account (optional)</legend>
@@ -308,10 +316,10 @@ textarea.field{min-height:70px;resize:vertical}
 
 <div class="toast" id="toast" role="status"><span id="toastTxt"></span><button id="toastUndo" class="hidden">Undo</button></div>
 
-<script src="detect.js?v=20"></script>
-<script src="cardphoto.js?v=20"></script>
+<script src="detect.js?v=21"></script>
+<script src="cardphoto.js?v=21"></script>
 <script src="lib/bwip-js.min.js"></script>
 <script src="lib/html5-qrcode.min.js"></script>
-<script src="app.js?v=20"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>

@@ -21,7 +21,7 @@
     // Best case: find the card's four corners, cut away the table and straighten it
     if (detect !== false) {
       const q = findQuad(img, iw, ih);
-      if (q) { warp(img, iw, ih, q, cv); return cv; }
+      if (q) { warp(img, iw, ih, q, cv); return trim(cv, 0.12); }
     }
     // Portrait photo of a landscape card: rotate so the card is landscape
     if (ih > iw * 1.15) {
@@ -33,7 +33,7 @@
     const box = detect === false ? { x: 0, y: 0, w: iw, h: ih } : findCard(img, iw, ih);
     const r = Math.max(W / box.w, H / box.h);
     g.drawImage(img, box.x + (box.w - W / r) / 2, box.y + (box.h - H / r) / 2, W / r, H / r, 0, 0, W, H);
-    return cv;
+    return detect === false ? cv : trim(cv, 0.3);
   }
 
   /* Find the card's four corners. The background is learned from the photo's outer border
@@ -321,8 +321,8 @@
   async function analyse(src, framed) {
     const img = await loadImage(src);
     const base = toCardCanvas(img);
-    const raw = base.toDataURL('image/jpeg', 0.75);
-    const cv = enhance(base);
+    const raw = base.toDataURL('image/jpeg', 0.8);
+    const cv = enhance(copyCanvas(base));
     const data = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
     const pal = palette(data);
     const bg = pal[0].slice(0, 3);
@@ -330,7 +330,7 @@
     const ink = contrast(accent, bg) >= 3 ? accent : (lum(bg) > 0.45 ? [24, 22, 20] : [255, 255, 255]);
     const rect = findLogo(data, bg);
     return {
-      photo: cv.toDataURL('image/jpeg', 0.75), raw, color: hex(bg), ink: hex(ink), rect,
+      photo: flatten(cv).toDataURL('image/jpeg', 0.85), raw, color: hex(bg), ink: hex(ink), rect,
       logo: cutLogo(cv, bg, rect)
     };
   }
@@ -376,15 +376,221 @@
     return h > w * 1.15 ? { v: logo, h: turn(false) } : { v: turn(true), h: logo };
   }
 
-  // For photos saved before corner finding: cut the card out again if a card is found; else null
-  async function refine(src) {
+  // For photos saved earlier: cut the card out again (table, cloth, bedsheet) and draw the chosen look
+  async function refine(src, which) {
     const img = await loadImage(src), iw = img.naturalWidth, ih = img.naturalHeight;
     const q = findQuad(img, iw, ih);
-    if (!q) return null;
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; warp(img, iw, ih, q, cv);
+    let cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    if (q) { warp(img, iw, ih, q, cv); cv = trim(cv, 0.12); } else cv = trim(toCardCanvas(img, false), 0.3);
+    const raw = cv.toDataURL('image/jpeg', 0.8);
     const bg = palette(cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data)[0].slice(0, 3);
-    return { photo: cv.toDataURL('image/jpeg', 0.8), bg: hex(bg) };
+    return { raw, photo: await lookOf(raw, which || 'flat'), bg: hex(bg) };
   }
 
-  root.CardPhoto = { analyse, recut, logoAt, autoLogo, orientations, enhancePhoto, refine, RATIO };
+  /* Trim: in a card-shaped image, find any strip of table, cloth or bedsheet still showing along
+     each side and cut it away. Cloth and wood are busy (lots of fine texture) while a card's edge
+     area is smooth, so along each side the app looks for where the busy part ends, in short
+     sections, and fits a straight (possibly tilted) line through those points. */
+  function trim(cv, band) {
+    const w = 360, h = Math.round(360 * cv.height / cv.width);
+    const t = document.createElement('canvas'); t.width = w; t.height = h;
+    const tg = t.getContext('2d', { willReadFrequently: true }); tg.drawImage(cv, 0, 0, w, h);
+    const d = tg.getImageData(0, 0, w, h).data, tex = new Float32Array(w * h);
+    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+      const i = (y * w + x) * 4, r = i + 4, b = i + w * 4;
+      tex[y * w + x] = Math.abs(d[i] - d[r]) + Math.abs(d[i + 1] - d[r + 1]) + Math.abs(d[i + 2] - d[r + 2])
+        + Math.abs(d[i] - d[b]) + Math.abs(d[i + 1] - d[b + 1]) + Math.abs(d[i + 2] - d[b + 2]);
+    }
+    function side(horiz, flip) {
+      const L = horiz ? w : h, D = horiz ? h : w, B = Math.round(D * band), S = 12, pts = [];
+      const at = (along, off) => { const o = flip ? D - 2 - off : off; return horiz ? tex[o * w + along] : tex[along * w + o]; };
+      for (let s2 = 0; s2 < S; s2++) {
+        const a0 = Math.round(L * (0.1 + 0.8 * s2 / S)), a1 = Math.round(L * (0.1 + 0.8 * (s2 + 1) / S));
+        const T = new Float32Array(B + 6);
+        for (let o = 0; o < B + 6; o++) { let sum = 0; for (let a = a0; a < a1; a++) sum += at(a, o); T[o] = sum / (a1 - a0); }
+        // where does the busy outer part end and the smooth card begin?
+        let cut = 0;
+        const outer = (T[0] + T[1] + T[2]) / 3;
+        if (outer > 22) {
+          for (let o = 2; o <= B; o++) {
+            let busy = 0; for (let k = 0; k < o; k++) busy += T[k]; busy /= o;
+            let calm = true; for (let k = o; k < o + 5; k++) if (T[k] > Math.max(9, busy * 0.33)) { calm = false; break; }
+            if (calm && busy > 20) { cut = o; break; }
+          }
+          if (!cut) continue; // busy all the way in: artwork, not cloth; no opinion here
+        }
+        pts.push([(a0 + a1) / 2, cut]);
+      }
+      if (pts.length < 5) return null;
+      // straight line through the most points (tolerating a few that disagree)
+      let best = null;
+      for (let i = 0; i < pts.length; i++) for (let j = i; j < pts.length; j++) {
+        const [x1, y1] = pts[i], [x2, y2] = pts[j], m = i === j ? 0 : (y2 - y1) / (x2 - x1), c = y1 - m * x1;
+        if (Math.abs(m) > 0.12) continue;
+        const inl = pts.filter(([x, y]) => Math.abs(y - (m * x + c)) <= 2.5);
+        if (!best || inl.length > best.length) best = inl;
+      }
+      if (best.length < pts.length * 0.6) return null;
+      const n = best.length, mx = best.reduce((u, p) => u + p[0], 0) / n, my = best.reduce((u, p) => u + p[1], 0) / n;
+      const sxx = best.reduce((u, p) => u + (p[0] - mx) ** 2, 0), m = sxx ? best.reduce((u, p) => u + (p[0] - mx) * (p[1] - my), 0) / sxx : 0;
+      const a = my + m * (L * 0.12 - mx), b = my + m * (L * 0.88 - mx);
+      if (Math.max(a, b) < 1.5) return null;
+      return { a: Math.max(0, a) + 0.5, b: Math.max(0, b) + 0.5 };
+    }
+    const top = side(true, false), bot = side(true, true), lef = side(false, false), rig = side(false, true);
+    if (!top && !bot && !lef && !rig) return cv;
+    // lines as point + direction in small-image coordinates
+    const x12 = w * 0.12, x88 = w * 0.88, y12 = h * 0.12, y88 = h * 0.88;
+    const lines = [
+      top ? [[x12, top.a], [x88, top.b]] : [[0, 0], [w, 0]],
+      rig ? [[w - 1 - rig.a, y12], [w - 1 - rig.b, y88]] : [[w, 0], [w, h]],
+      bot ? [[x12, h - 1 - bot.a], [x88, h - 1 - bot.b]] : [[0, h], [w, h]],
+      lef ? [[lef.a, y12], [lef.b, y88]] : [[0, 0], [0, h]]
+    ];
+    const meet = (l1, l2) => {
+      const [[x1, y1], [x2, y2]] = l1, [[x3, y3], [x4, y4]] = l2;
+      const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+      const u = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
+      return [x1 + u * (x2 - x1), y1 + u * (y2 - y1)];
+    };
+    let q = [meet(lines[3], lines[0]), meet(lines[0], lines[1]), meet(lines[1], lines[2]), meet(lines[2], lines[3])];
+    const k = cv.width / w;
+    q = q.map(([x, y]) => [x * k, y * k]);
+    const area = Math.abs(q.reduce((s, p, i) => { const n = q[(i + 1) % 4]; return s + p[0] * n[1] - n[0] * p[1]; }, 0)) / 2;
+    if (!(area > cv.width * cv.height * 0.45)) return cv;
+    // a hair inside the edge so no thin line of cloth is left
+    const cx = q.reduce((s, p) => s + p[0], 0) / 4, cy = q.reduce((s, p) => s + p[1], 0) / 4;
+    q = q.map(([x, y]) => [x + (cx - x) * 0.012, y + (cy - y) * 0.012]);
+    const out = document.createElement('canvas'); out.width = W; out.height = H;
+    warp(cv, cv.width, cv.height, q, out);
+    return out;
+  }
+
+  /* Flat look: redraws the card in a few clean flat colours, like a printed or vector version.
+     Smooths away grain, dust, scratches and glare but keeps edges, then picks the card's main
+     colours and paints every area in its colour with soft edges. */
+  function flatten(src) {
+    const w = W, h = H, g0 = src.getContext('2d', { willReadFrequently: true });
+    let a = g0.getImageData(0, 0, w, h).data, b = new Uint8ClampedArray(a.length);
+    // 1. edge-preserving smoothing (bilateral filter, two passes)
+    const R = 2, sc = 2 * 22 * 22;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4; let sr = 0, sg = 0, sb = 0, sw = 0;
+        for (let dy = -R; dy <= R; dy++) {
+          const yy = y + dy; if (yy < 0 || yy >= h) continue;
+          for (let dx = -R; dx <= R; dx++) {
+            const xx = x + dx; if (xx < 0 || xx >= w) continue;
+            const j = (yy * w + xx) * 4, dr = a[j] - a[i], dg = a[j + 1] - a[i + 1], db = a[j + 2] - a[i + 2];
+            const wt = Math.exp(-(dr * dr + dg * dg + db * db) / sc);
+            sr += a[j] * wt; sg += a[j + 1] * wt; sb += a[j + 2] * wt; sw += wt;
+          }
+        }
+        b[i] = sr / sw; b[i + 1] = sg / sw; b[i + 2] = sb / sw; b[i + 3] = 255;
+      }
+      [a, b] = [b, a];
+    }
+    // 2. main colours (k-means on a sample)
+    const samp = [];
+    for (let y = 1; y < h; y += 3) for (let x = 1; x < w; x += 3) { const i = (y * w + x) * 4; samp.push([a[i], a[i + 1], a[i + 2]]); }
+    const K = 12, cent = [samp[Math.floor(samp.length / 2)].slice()];
+    const near = (c, cs) => { let bi = 0, bd = Infinity; for (let k = 0; k < cs.length; k++) { const e = cs[k], dd = (c[0] - e[0]) ** 2 + (c[1] - e[1]) ** 2 + (c[2] - e[2]) ** 2; if (dd < bd) { bd = dd; bi = k; } } return [bi, bd]; };
+    while (cent.length < K) { // farthest-point start, so small but distinct colours (text, logo) get their own
+      let far = null, fd = -1; for (let s = 0; s < samp.length; s += 7) { const dd = near(samp[s], cent)[1]; if (dd > fd) { fd = dd; far = samp[s]; } }
+      if (fd < 18 * 18) break; cent.push(far.slice());
+    }
+    for (let it = 0; it < 10; it++) {
+      const acc = cent.map(() => [0, 0, 0, 0]);
+      for (const s of samp) { const k = near(s, cent)[0]; acc[k][0] += s[0]; acc[k][1] += s[1]; acc[k][2] += s[2]; acc[k][3]++; }
+      acc.forEach((e, k) => { if (e[3]) cent[k] = [e[0] / e[3], e[1] / e[3], e[2] / e[3]]; });
+    }
+    // merge colours that are nearly the same, so one area is one colour (no blotches)
+    for (let i = 0; i < cent.length; i++) for (let j = cent.length - 1; j > i; j--) {
+      const e = cent[i], f = cent[j];
+      if (Math.hypot(e[0] - f[0], e[1] - f[1], e[2] - f[2]) < 38) { cent[i] = e.map((v, c) => (v + f[c]) / 2); cent.splice(j, 1); }
+    }
+    // 3. label every pixel, then tidy: majority filter and absorb specks
+    let lab = new Uint8Array(w * h);
+    for (let p = 0; p < w * h; p++) lab[p] = near([a[p * 4], a[p * 4 + 1], a[p * 4 + 2]], cent)[0];
+    const cnt = new Uint16Array(K);
+    for (let pass = 0; pass < 1; pass++) {
+      const nl = new Uint8Array(lab);
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        cnt.fill(0); for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) cnt[lab[(y + dy) * w + x + dx]]++;
+        const own = lab[y * w + x]; if (cnt[own] > 2) continue; // only lone stray pixels, so thin text survives
+        let bk = own, bn = 0; for (let k = 0; k < K; k++) if (cnt[k] > bn) { bn = cnt[k]; bk = k; }
+        nl[y * w + x] = bk;
+      }
+      lab = nl;
+    }
+    const seen = new Int32Array(w * h).fill(-1);
+    for (let s0 = 0; s0 < w * h; s0++) {
+      if (seen[s0] >= 0) continue;
+      const st = [s0], pts = [], L = lab[s0]; seen[s0] = s0; cnt.fill(0);
+      while (st.length) {
+        const p = st.pop(), x = p % w, y = (p / w) | 0; pts.push(p);
+        for (const np of [x + 1 < w ? p + 1 : -1, x > 0 ? p - 1 : -1, y + 1 < h ? p + w : -1, y > 0 ? p - w : -1]) {
+          if (np < 0) continue;
+          if (lab[np] !== L) { cnt[lab[np]]++; continue; }
+          if (seen[np] < 0) { seen[np] = s0; st.push(np); }
+        }
+      }
+      if (pts.length < 9) {
+        let bk = L, bn = 0; for (let k = 0; k < K; k++) if (k !== L && cnt[k] > bn) { bn = cnt[k]; bk = k; }
+        const e = cent[L], f = cent[bk], close = Math.hypot(e[0] - f[0], e[1] - f[1], e[2] - f[2]) < 70;
+        if (close || pts.length < 4) for (const p of pts) lab[p] = bk;
+      }
+    }
+    // 4. clean colours: near-white becomes clean white, everything a touch richer
+    const isWhite = cent.map((c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 175 && Math.max(...c) - Math.min(...c) < 45);
+    const pal = cent.map((c) => {
+      const l = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2], ch = Math.max(...c) - Math.min(...c);
+      if (l > 175 && ch < 45) { const s = 247 / Math.max(...c); return c.map((v) => Math.min(250, v * s * 0.5 + 247 * 0.5)); }
+      return c.map((v) => Math.max(0, Math.min(255, l + (v - l) * 1.12)));
+    });
+    // 5. paint, softening only the borders between colours
+    const out = document.createElement('canvas'); out.width = w; out.height = h;
+    const og = out.getContext('2d', { willReadFrequently: true }), oi = og.createImageData(w, h), od = oi.data;
+    // flat where the card is flat; smooth gradients and photos stay smooth (no hard colour bands)
+    const keep = new Float32Array(w * h);
+    for (let p = 0; p < w * h; p++) {
+      const c = pal[lab[p]], e = cent[lab[p]], i = p * 4;
+      const dd = Math.hypot(a[i] - e[0], a[i + 1] - e[1], a[i + 2] - e[2]);
+      // white card areas with a shadow or glare on them become clean white
+      const pl = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2], pch = Math.max(a[i], a[i + 1], a[i + 2]) - Math.min(a[i], a[i + 1], a[i + 2]);
+      const whiteArea = isWhite[lab[p]] && pl > 140 && pch < 40;
+      const k = whiteArea ? 0 : Math.min(1, Math.max(0, (dd - 7) / 16));
+      keep[p] = k;
+      for (let ch = 0; ch < 3; ch++) od[i + ch] = c[ch] + k * (a[i + ch] - c[ch]);
+      od[i + 3] = 255;
+    }
+    // a photo-like card (sky, people, cityscape) would look posterised: keep it smooth and clean instead
+    let photoish = 0; for (let p = 0; p < w * h; p += 7) if (keep[p] > 0.5) photoish++;
+    if (photoish / (w * h / 7) > 0.5) {
+      const sc2 = document.createElement('canvas'); sc2.width = w; sc2.height = h;
+      const sg2 = sc2.getContext('2d'), si = sg2.createImageData(w, h); si.data.set(a); sg2.putImageData(si, 0, 0);
+      return sc2;
+    }
+    const fin = new Uint8ClampedArray(od);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const p = y * w + x, L = lab[p];
+      if (keep[p] > 0.5 || (lab[p - 1] === L && lab[p + 1] === L && lab[p - w] === L && lab[p + w] === L)) continue;
+      for (let c = 0; c < 3; c++) {
+        let s = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += od[((y + dy) * w + x + dx) * 4 + c] * (dx || dy ? 1 : 4);
+        fin[p * 4 + c] = s / 12;
+      }
+    }
+    od.set(fin); og.putImageData(oi, 0, 0);
+    return out;
+  }
+  const copyCanvas = (cv) => { const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height; c.getContext('2d').drawImage(cv, 0, 0); return c; };
+  // Draw one of the looks from the cut-out, straightened photo: flat, clean (touch-up) or original
+  async function lookOf(raw, which) {
+    if (which === 'original') return raw;
+    const cv = toCardCanvas(await loadImage(raw), false);
+    const clean = enhance(cv);
+    return (which === 'clean' ? clean : flatten(clean)).toDataURL('image/jpeg', 0.85);
+  }
+
+  root.CardPhoto = { analyse, recut, logoAt, autoLogo, orientations, enhancePhoto, refine, lookOf, RATIO };
 })(this);

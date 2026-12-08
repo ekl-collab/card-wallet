@@ -146,18 +146,20 @@ function queueEnhance(c) {
     save(); render(); if (draft && draft.photo === out.photo) updateFace();
   }).catch(() => {}).finally(() => enhBusy.delete(src));
 }
-// Photos saved before corner finding: cut the card out of the table once (the old photo is kept)
+// Photos saved earlier: cut the card out of the table or bedsheet again with the newer edge finder,
+// then draw the chosen look (flat by default). Runs once per card.
 const refBusy = new Set();
+const lookFor = (c) => c.photoLook || (c.touchUp === false ? 'original' : 'flat');
 function queueRefine(c) {
   if (!window.CardPhoto || !CardPhoto.refine || refBusy.has(c.photo)) return;
-  const src = c.photo; refBusy.add(src);
-  CardPhoto.refine(src).then((out) => {
-    for (const x of [...cards, draft].filter(Boolean)) if (x.photo === src) {
-      x.refined = 1;
-      if (out) { if (!x.photoRaw) x.photoRaw = src; x.photo = out.photo; x.photoBg = x.photoBg || out.bg; if (x.touchUp === undefined) x.touchUp = true; }
+  const key = c.photo, src = c.photoRaw || c.photo, which = lookFor(c); refBusy.add(key);
+  CardPhoto.refine(src, which).then((out) => {
+    for (const x of [...cards, draft].filter(Boolean)) if (x.photo === key) {
+      Object.assign(x, { refined: 2, photoRaw: out.raw, photo: out.photo, photoLook: which, photoBg: x.photoBg || out.bg });
+      delete x.touchUp;
     }
-    save(); render(); if (draft && draft.refined) { showCropper(); updateFace(); }
-  }).catch(() => {}).finally(() => refBusy.delete(src));
+    save(); render(); if (draft && draft.refined === 2) { showCropper(); updateFace(); }
+  }).catch(() => { for (const x of [...cards, draft].filter(Boolean)) if (x.photo === key) x.refined = 2; save(); }).finally(() => refBusy.delete(key));
 }
 // Make the vertical and horizontal versions of a photo logo once, then redraw
 const orientBusy = new Set();
@@ -178,7 +180,7 @@ function faceHTML(c, tag) {
   if (photo) {
     // The photo already shows the real logo: no square, no name on top
     top = '';
-    if (!c.refined) queueRefine(c);
+    if ((c.refined || 0) < 2) queueRefine(c);
   } else if (cut) {
     // Logo cut from the photo of the real card, sitting straight on the card colour like the original
     const src = look === 'small' ? (okImg(c.logoV, 'png') ? c.logoV : c.logoImg) : (okImg(c.logoH, 'png') ? c.logoH : c.logoImg);
@@ -189,7 +191,7 @@ function faceHTML(c, tag) {
     const logo = srcs.length ? `<img alt="${letter}" data-srcs='${esc(JSON.stringify(srcs))}' referrerpolicy="no-referrer" decoding="async">` : letter;
     top = `<div class="top"><div class="lg">${logo}</div><div class="nm">${esc(c.name || 'New card')}</div></div>`;
   }
-  const style = `--c:${okColour(c.color) ? c.color : '#2d2d2d'}` + (okColour(c.ink) ? `;--ink:${c.ink}` : '') + (photo ? `;--img:url('${c.touchUp === false && okImg(c.photoRaw, 'jpeg|png|webp') ? c.photoRaw : c.photo}')` : '');
+  const style = `--c:${okColour(c.color) ? c.color : '#2d2d2d'}` + (okColour(c.ink) ? `;--ink:${c.ink}` : '') + (photo ? `;--img:url('${c.photo}')` : '');
   return `<${tag || 'div'} class="face${photo ? ' photo' : ''}${cut ? ' cut' : ''}" style="${style}"${tag === 'button' ? ` data-id="${esc(c.id)}" aria-label="${esc(c.name)}"` : ''}>
     ${c.fav ? '<span class="fav">Opens first</span>' : ''}
     ${top}
@@ -526,7 +528,7 @@ async function applyCardPhoto(file, framed) {
     const a = await CardPhoto.analyse(url, framed);
     if (draft !== d) return;
     if (!d.photo) d.colorBefore = d.color;
-    Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, logoV: '', logoH: '', photoFace: false, photoEnh: 1, photoRaw: a.raw, touchUp: true, refined: 1 });
+    Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, logoV: '', logoH: '', photoFace: false, photoEnh: 1, photoRaw: a.raw, photoLook: 'flat', refined: 2 });
     $('photoState').textContent = 'Done. Check the logo below.';
   } catch (e) { $('photoState').textContent = 'Could not read that photo.'; }
   finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); }
@@ -562,12 +564,21 @@ $('shutter').addEventListener('click', () => {
   applyCardPhoto(cv.toDataURL('image/jpeg', 0.9), true);
 });
 $('facePhotoDel').addEventListener('click', () => {
-  ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'logoV', 'logoH', 'photoFace', 'photoEnh', 'photoRaw', 'touchUp', 'refined'].forEach((k) => delete draft[k]);
+  ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'logoV', 'logoH', 'photoFace', 'photoEnh', 'photoRaw', 'touchUp', 'refined', 'photoLook'].forEach((k) => delete draft[k]);
   if (draft.colorBefore) draft.color = draft.colorBefore; delete draft.colorBefore;
   $('photoState').textContent = ''; swatches(); updateFace(); showCropper();
 });
 $('fPhotoFace').addEventListener('change', () => { draft.photoFace = $('fPhotoFace').checked; showCropper(); updateFace(); });
-$('fTouch').addEventListener('change', () => { draft.touchUp = $('fTouch').checked; updateFace(); });
+document.querySelectorAll('[data-plook]').forEach((b) => b.addEventListener('click', async () => {
+  if (!draft || !draft.photoRaw || !window.CardPhoto) return;
+  const d = draft, v = b.dataset.plook;
+  d.photoLook = v; markLook();
+  $('plookNote').textContent = 'Drawing…';
+  try { const ph = await CardPhoto.lookOf(d.photoRaw, v); if (draft === d && d.photoLook === v) { d.photo = ph; delete d.touchUp; } } catch (e) {}
+  $('plookNote').textContent = 'Flat redraws the card in clean, even colours, like a printed version. Clean is your photo tidied up. All are cut out of the background and straightened.';
+  if (draft === d) { updateFace(); showCropper(); }
+}));
+function markLook() { const v = draft ? lookFor(draft) : 'flat'; document.querySelectorAll('[data-plook]').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.plook === v))); }
 
 // Logo box: drag to move, drag the corner to resize, then the logo is cut again
 function showCropper() {
@@ -577,7 +588,7 @@ function showCropper() {
   $('fPhotoFace').checked = !!(draft && draft.photo && draft.photoFace !== false);
   const canTouch = !!(draft && draft.photoRaw);
   $('fTouchRow').classList.toggle('hidden', !(draft && draft.photo && draft.photoFace !== false && canTouch));
-  $('fTouch').checked = !!(draft && draft.touchUp !== false);
+  markLook();
   if (!has) return;
   $('cropImg').src = draft.photo;
   placeBox();
@@ -774,6 +785,7 @@ $('restoreBtn').addEventListener('click', () => {
         logoImg: typeof c.logoImg === 'string' && /^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(c.logoImg) ? c.logoImg : undefined,
         photoRaw: typeof c.photoRaw === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(c.photoRaw) ? c.photoRaw : undefined,
         touchUp: c.touchUp === false ? false : undefined,
+        photoLook: ['flat', 'clean', 'original'].includes(c.photoLook) ? c.photoLook : undefined, refined: c.refined === 2 ? 2 : undefined,
         photo: typeof c.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(c.photo) ? c.photo : undefined,
         note: String(c.note || ''), created: +c.created || Date.now(), used: +c.used || 0, uses: +c.uses || 0,
         site: normSite(c.site), login: String(c.login || ''), fav: false,
