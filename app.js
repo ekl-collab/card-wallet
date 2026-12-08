@@ -146,6 +146,19 @@ function queueEnhance(c) {
     save(); render(); if (draft && draft.photo === out.photo) updateFace();
   }).catch(() => {}).finally(() => enhBusy.delete(src));
 }
+// Photos saved before corner finding: cut the card out of the table once (the old photo is kept)
+const refBusy = new Set();
+function queueRefine(c) {
+  if (!window.CardPhoto || !CardPhoto.refine || refBusy.has(c.photo)) return;
+  const src = c.photo; refBusy.add(src);
+  CardPhoto.refine(src).then((out) => {
+    for (const x of [...cards, draft].filter(Boolean)) if (x.photo === src) {
+      x.refined = 1;
+      if (out) { if (!x.photoRaw) x.photoRaw = src; x.photo = out.photo; x.photoBg = x.photoBg || out.bg; if (x.touchUp === undefined) x.touchUp = true; }
+    }
+    save(); render(); if (draft && draft.refined) { showCropper(); updateFace(); }
+  }).catch(() => {}).finally(() => refBusy.delete(src));
+}
 // Make the vertical and horizontal versions of a photo logo once, then redraw
 const orientBusy = new Set();
 function queueOrient(c) {
@@ -165,7 +178,7 @@ function faceHTML(c, tag) {
   if (photo) {
     // The photo already shows the real logo: no square, no name on top
     top = '';
-    if (!c.photoEnh) queueEnhance(c);
+    if (!c.refined) queueRefine(c);
   } else if (cut) {
     // Logo cut from the photo of the real card, sitting straight on the card colour like the original
     const src = look === 'small' ? (okImg(c.logoV, 'png') ? c.logoV : c.logoImg) : (okImg(c.logoH, 'png') ? c.logoH : c.logoImg);
@@ -176,11 +189,11 @@ function faceHTML(c, tag) {
     const logo = srcs.length ? `<img alt="${letter}" data-srcs='${esc(JSON.stringify(srcs))}' referrerpolicy="no-referrer" decoding="async">` : letter;
     top = `<div class="top"><div class="lg">${logo}</div><div class="nm">${esc(c.name || 'New card')}</div></div>`;
   }
-  const style = `--c:${okColour(c.color) ? c.color : '#2d2d2d'}` + (okColour(c.ink) ? `;--ink:${c.ink}` : '') + (photo ? `;--img:url('${c.photo}')` : '');
+  const style = `--c:${okColour(c.color) ? c.color : '#2d2d2d'}` + (okColour(c.ink) ? `;--ink:${c.ink}` : '') + (photo ? `;--img:url('${c.touchUp === false && okImg(c.photoRaw, 'jpeg|png|webp') ? c.photoRaw : c.photo}')` : '');
   return `<${tag || 'div'} class="face${photo ? ' photo' : ''}${cut ? ' cut' : ''}" style="${style}"${tag === 'button' ? ` data-id="${esc(c.id)}" aria-label="${esc(c.name)}"` : ''}>
     ${c.fav ? '<span class="fav">Opens first</span>' : ''}
     ${top}
-    <div class="bot"><div><div class="cat">${cut || photo ? esc(c.name) : esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
+    <div class="bot${photo ? ' pill' : ''}"><div><div class="cat">${cut || photo ? esc(c.name) : esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
     <div class="num">${esc(lastDigits(c))}</div></div></${tag || 'div'}>`;
 }
 
@@ -513,7 +526,7 @@ async function applyCardPhoto(file, framed) {
     const a = await CardPhoto.analyse(url, framed);
     if (draft !== d) return;
     if (!d.photo) d.colorBefore = d.color;
-    Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, logoV: '', logoH: '', photoFace: false, photoEnh: 1 });
+    Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, logoV: '', logoH: '', photoFace: false, photoEnh: 1, photoRaw: a.raw, touchUp: true, refined: 1 });
     $('photoState').textContent = 'Done. Check the logo below.';
   } catch (e) { $('photoState').textContent = 'Could not read that photo.'; }
   finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); }
@@ -549,11 +562,12 @@ $('shutter').addEventListener('click', () => {
   applyCardPhoto(cv.toDataURL('image/jpeg', 0.9), true);
 });
 $('facePhotoDel').addEventListener('click', () => {
-  ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'logoV', 'logoH', 'photoFace', 'photoEnh'].forEach((k) => delete draft[k]);
+  ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'logoV', 'logoH', 'photoFace', 'photoEnh', 'photoRaw', 'touchUp', 'refined'].forEach((k) => delete draft[k]);
   if (draft.colorBefore) draft.color = draft.colorBefore; delete draft.colorBefore;
   $('photoState').textContent = ''; swatches(); updateFace(); showCropper();
 });
-$('fPhotoFace').addEventListener('change', () => { draft.photoFace = $('fPhotoFace').checked; updateFace(); });
+$('fPhotoFace').addEventListener('change', () => { draft.photoFace = $('fPhotoFace').checked; showCropper(); updateFace(); });
+$('fTouch').addEventListener('change', () => { draft.touchUp = $('fTouch').checked; updateFace(); });
 
 // Logo box: drag to move, drag the corner to resize, then the logo is cut again
 function showCropper() {
@@ -561,6 +575,9 @@ function showCropper() {
   $('cropArea').classList.toggle('hidden', !has);
   $('fPhotoFaceRow').classList.toggle('hidden', !(draft && draft.photo));
   $('fPhotoFace').checked = !!(draft && draft.photo && draft.photoFace !== false);
+  const canTouch = !!(draft && draft.photoRaw);
+  $('fTouchRow').classList.toggle('hidden', !(draft && draft.photo && draft.photoFace !== false && canTouch));
+  $('fTouch').checked = !!(draft && draft.touchUp !== false);
   if (!has) return;
   $('cropImg').src = draft.photo;
   placeBox();
@@ -755,6 +772,8 @@ $('restoreBtn').addEventListener('click', () => {
         photoFace: c.photoFace === false ? false : undefined,
         logoRect: c.logoRect && ['x', 'y', 'w', 'h'].every((k) => typeof c.logoRect[k] === 'number') ? c.logoRect : undefined,
         logoImg: typeof c.logoImg === 'string' && /^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(c.logoImg) ? c.logoImg : undefined,
+        photoRaw: typeof c.photoRaw === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(c.photoRaw) ? c.photoRaw : undefined,
+        touchUp: c.touchUp === false ? false : undefined,
         photo: typeof c.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(c.photo) ? c.photo : undefined,
         note: String(c.note || ''), created: +c.created || Date.now(), used: +c.used || 0, uses: +c.uses || 0,
         site: normSite(c.site), login: String(c.login || ''), fav: false,

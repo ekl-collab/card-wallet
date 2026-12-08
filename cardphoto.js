@@ -18,6 +18,11 @@
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const g = cv.getContext('2d', { willReadFrequently: true });
     let iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    // Best case: find the card's four corners, cut away the table and straighten it
+    if (detect !== false) {
+      const q = findQuad(img, iw, ih);
+      if (q) { warp(img, iw, ih, q, cv); return cv; }
+    }
     // Portrait photo of a landscape card: rotate so the card is landscape
     if (ih > iw * 1.15) {
       const t = document.createElement('canvas'); t.width = ih; t.height = iw;
@@ -29,6 +34,124 @@
     const r = Math.max(W / box.w, H / box.h);
     g.drawImage(img, box.x + (box.w - W / r) / 2, box.y + (box.h - H / r) / 2, W / r, H / r, 0, 0, W, H);
     return cv;
+  }
+
+  /* Find the card's four corners. The background is learned from the photo's outer border
+     (several colours, so striped cloth or wood grain counts as background too); the biggest
+     connected non-background shape is the card, and its extreme points are its corners. */
+  function findQuad(img, iw, ih) {
+    const S = 240, sw = S, sh = Math.max(24, Math.round(S * ih / iw));
+    const t = document.createElement('canvas'); t.width = sw; t.height = sh;
+    const tg = t.getContext('2d', { willReadFrequently: true }); tg.drawImage(img, 0, 0, sw, sh);
+    const d = tg.getImageData(0, 0, sw, sh).data;
+    const ring = Math.max(2, Math.round(Math.min(sw, sh) * 0.04)), buckets = new Map();
+    let nb = 0;
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+      if (x >= ring && y >= ring && x < sw - ring && y < sh - ring) continue;
+      const i = (y * sw + x) * 4, k = (d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | (d[i + 2] >> 4);
+      const e = buckets.get(k) || [0, 0, 0, 0]; e[0]++; e[1] += d[i]; e[2] += d[i + 1]; e[3] += d[i + 2]; buckets.set(k, e); nb++;
+    }
+    const bgs = []; let cov = 0;
+    for (const e of [...buckets.values()].sort((a, b) => b[0] - a[0])) {
+      if (cov > nb * 0.9 || bgs.length > 24) break;
+      bgs.push([e[1] / e[0], e[2] / e[0], e[3] / e[0]]); cov += e[0];
+    }
+    // card mask, then a 3x3 majority filter to drop noise
+    const m0 = new Uint8Array(sw * sh);
+    for (let p = 0; p < sw * sh; p++) {
+      const i = p * 4, c = [d[i], d[i + 1], d[i + 2]];
+      let near = Infinity; for (const b of bgs) { const v = dist(c, b); if (v < near) near = v; }
+      m0[p] = near > 34 ? 1 : 0;
+    }
+    const m = new Uint8Array(sw * sh);
+    for (let y = 1; y < sh - 1; y++) for (let x = 1; x < sw - 1; x++) {
+      let n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) n += m0[(y + dy) * sw + x + dx];
+      m[y * sw + x] = n >= 5 ? 1 : 0;
+    }
+    // fill holes inside the card: anything not reachable from the border without crossing the card
+    const outside = new Uint8Array(sw * sh), q = [];
+    for (let x = 0; x < sw; x++) { q.push(x, (sh - 1) * sw + x); }
+    for (let y = 0; y < sh; y++) { q.push(y * sw, y * sw + sw - 1); }
+    for (const p of q) outside[p] = m[p] ? 0 : 1;
+    let qi = 0; const queue = q.filter((p) => outside[p]);
+    while (qi < queue.length) {
+      const p = queue[qi++], x = p % sw, y = (p / sw) | 0;
+      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+        if (nx < 0 || ny < 0 || nx >= sw || ny >= sh) continue;
+        const np = ny * sw + nx; if (outside[np] || m[np]) continue; outside[np] = 1; queue.push(np);
+      }
+    }
+    // biggest connected solid shape
+    const lab = new Int32Array(sw * sh).fill(-1); let best = null;
+    for (let s0 = 0; s0 < sw * sh; s0++) {
+      if (outside[s0] || lab[s0] >= 0) continue;
+      const st = [s0]; lab[s0] = s0; const pts = [];
+      while (st.length) {
+        const p = st.pop(), x = p % sw, y = (p / sw) | 0; pts.push(p);
+        for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+          if (nx < 0 || ny < 0 || nx >= sw || ny >= sh) continue;
+          const np = ny * sw + nx; if (outside[np] || lab[np] >= 0) continue; lab[np] = s0; st.push(np);
+        }
+      }
+      if (!best || pts.length > best.length) best = pts;
+    }
+    if (!best) return null;
+    const area = best.length / (sw * sh);
+    if (area < 0.18 || area > 0.985) return null;
+    let tl, tr, br, bl, a = Infinity, b2 = -Infinity, c2 = -Infinity, d2 = Infinity;
+    for (const p of best) {
+      const x = p % sw, y = (p / sw) | 0;
+      if (x + y < a) { a = x + y; tl = [x, y]; }
+      if (x + y > b2) { b2 = x + y; br = [x, y]; }
+      if (x - y > c2) { c2 = x - y; tr = [x, y]; }
+      if (x - y < d2) { d2 = x - y; bl = [x, y]; }
+    }
+    const k = iw / sw;
+    let quad = [tl, tr, br, bl].map(([x, y]) => [(x + 0.5) * k, (y + 0.5) * k]);
+    // the shape must look like a card: four distinct corners and roughly a card's proportions
+    const len = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]);
+    const wTop = len(quad[0], quad[1]), wBot = len(quad[3], quad[2]), hL = len(quad[0], quad[3]), hR = len(quad[1], quad[2]);
+    const ratio = (wTop + wBot) / (hL + hR);
+    if (Math.min(wTop, wBot, hL, hR) < iw * 0.15) return null;
+    if (ratio < 1 / 2.2 || ratio > 2.2) return null;
+    // card held upright: turn it so the result is landscape (the first corner becomes top-left)
+    if (ratio < 0.85) quad = [quad[3], quad[0], quad[1], quad[2]];
+    // pull the corners in a touch so no table shows at the rounded edges
+    const cx = quad.reduce((s, p) => s + p[0], 0) / 4, cy = quad.reduce((s, p) => s + p[1], 0) / 4;
+    return quad.map(([x, y]) => [x + (cx - x) * 0.02, y + (cy - y) * 0.02]);
+  }
+
+  // Straighten: map the four corners onto the card rectangle (perspective / homography)
+  function warp(img, iw, ih, quad, out) {
+    const sc = Math.min(1, 1600 / Math.max(iw, ih));
+    const s = document.createElement('canvas'); s.width = Math.round(iw * sc); s.height = Math.round(ih * sc);
+    const sg = s.getContext('2d', { willReadFrequently: true }); sg.drawImage(img, 0, 0, s.width, s.height);
+    const sd = sg.getImageData(0, 0, s.width, s.height).data, SW = s.width, SH = s.height;
+    const [p0, p1, p2, p3] = quad.map(([x, y]) => [x * sc, y * sc]);
+    // solve for H mapping (u,v) in the unit square to the quad
+    const dx1 = p1[0] - p2[0], dx2 = p3[0] - p2[0], dx3 = p0[0] - p1[0] + p2[0] - p3[0];
+    const dy1 = p1[1] - p2[1], dy2 = p3[1] - p2[1], dy3 = p0[1] - p1[1] + p2[1] - p3[1];
+    const den = dx1 * dy2 - dx2 * dy1;
+    const g = (dx3 * dy2 - dx2 * dy3) / den, h = (dx1 * dy3 - dx3 * dy1) / den;
+    const a = p1[0] - p0[0] + g * p1[0], b = p3[0] - p0[0] + h * p3[0], c = p0[0];
+    const d = p1[1] - p0[1] + g * p1[1], e = p3[1] - p0[1] + h * p3[1], f = p0[1];
+    const og = out.getContext('2d', { willReadFrequently: true }), oi = og.createImageData(W, H), od = oi.data;
+    for (let y = 0; y < H; y++) {
+      const v = (y + 0.5) / H;
+      for (let x = 0; x < W; x++) {
+        const u = (x + 0.5) / W, z = g * u + h * v + 1;
+        const sx = (a * u + b * v + c) / z - 0.5, sy = (d * u + e * v + f) / z - 0.5;
+        const x0 = Math.max(0, Math.min(SW - 2, Math.floor(sx))), y0 = Math.max(0, Math.min(SH - 2, Math.floor(sy)));
+        const fx = Math.min(1, Math.max(0, sx - x0)), fy = Math.min(1, Math.max(0, sy - y0));
+        const i00 = (y0 * SW + x0) * 4, i10 = i00 + 4, i01 = i00 + SW * 4, i11 = i01 + 4, o = (y * W + x) * 4;
+        for (let ch = 0; ch < 3; ch++) {
+          const top = sd[i00 + ch] + (sd[i10 + ch] - sd[i00 + ch]) * fx, bot = sd[i01 + ch] + (sd[i11 + ch] - sd[i01 + ch]) * fx;
+          od[o + ch] = top + (bot - top) * fy;
+        }
+        od[o + 3] = 255;
+      }
+    }
+    og.putImageData(oi, 0, 0);
   }
 
   function findCard(img, iw, ih) {
@@ -69,7 +192,7 @@
       const p = y * w + x; let k = 0;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) nb[k++] = L[p + dy * w + dx];
       const med = nb.slice().sort((a, b) => a - b)[4];
-      if (Math.abs(L[p] - med) > 22) {
+      if (Math.abs(L[p] - med) > 34) {
         let r = 0, gg = 0, b = 0, n = 0;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           const q = p + dy * w + dx; if (q === p || Math.abs(L[q] - med) > 20) continue;
@@ -92,14 +215,14 @@
     lo = Math.min(lo, 16); hi = Math.max(hi, 215);
     const avg = (sr + sg + sb) / 3;
     const wb = nw > total * 0.004 ? [sr, sg, sb].map((c) => Math.min(1.15, Math.max(0.87, Math.pow(avg / Math.max(1, c), 0.6)))) : [1, 1, 1];
-    const sat = 1.08;
+    const sat = 1.04;
     for (let i = 0; i < d.length; i += 4) {
       let r = d[i] * wb[0], gg = d[i + 1] * wb[1], b = d[i + 2] * wb[2];
       // levels, applied gently so dark cards keep their colour
-      const lv = (v) => 0.4 * (v / 255) + 0.6 * ((v - lo) / (hi - lo));
+      const lv = (v) => 0.6 * (v / 255) + 0.4 * ((v - lo) / (hi - lo));
       r = lv(r); gg = lv(gg); b = lv(b);
       // 4. gentle S-curve, glare roll-off, saturation
-      const tone = (v) => { v = Math.min(1.2, Math.max(0, v)); if (v > 0.88) v = 0.88 + (v - 0.88) * 0.45; return v + 0.06 * Math.sin(2 * Math.PI * v) * (v < 1 ? 1 : 0); };
+      const tone = (v) => { v = Math.min(1.2, Math.max(0, v)); if (v > 0.88) v = 0.88 + (v - 0.88) * 0.45; return v + 0.035 * Math.sin(2 * Math.PI * v) * (v < 1 ? 1 : 0); };
       r = tone(r); gg = tone(gg); b = tone(b);
       const l = 0.299 * r + 0.587 * gg + 0.114 * b;
       d[i] = 255 * (l + (r - l) * sat); d[i + 1] = 255 * (l + (gg - l) * sat); d[i + 2] = 255 * (l + (b - l) * sat);
@@ -109,7 +232,7 @@
     const blur = document.createElement('canvas'); blur.width = w; blur.height = h;
     const bg = blur.getContext('2d', { willReadFrequently: true }); bg.filter = 'blur(1.2px)'; bg.drawImage(cv, 0, 0);
     const bd = bg.getImageData(0, 0, w, h).data, im2 = g.getImageData(0, 0, w, h), d2 = im2.data;
-    if (bd[0] !== undefined) for (let i = 0; i < d2.length; i += 4) for (let c = 0; c < 3; c++) d2[i + c] = d2[i + c] + 0.55 * (d2[i + c] - bd[i + c]);
+    if (bd[0] !== undefined) for (let i = 0; i < d2.length; i += 4) for (let c = 0; c < 3; c++) d2[i + c] = d2[i + c] + 0.25 * (d2[i + c] - bd[i + c]);
     g.putImageData(im2, 0, 0);
     return cv;
   }
@@ -197,7 +320,9 @@
 
   async function analyse(src, framed) {
     const img = await loadImage(src);
-    const cv = enhance(toCardCanvas(img));
+    const base = toCardCanvas(img);
+    const raw = base.toDataURL('image/jpeg', 0.75);
+    const cv = enhance(base);
     const data = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
     const pal = palette(data);
     const bg = pal[0].slice(0, 3);
@@ -205,7 +330,7 @@
     const ink = contrast(accent, bg) >= 3 ? accent : (lum(bg) > 0.45 ? [24, 22, 20] : [255, 255, 255]);
     const rect = findLogo(data, bg);
     return {
-      photo: cv.toDataURL('image/jpeg', 0.8), color: hex(bg), ink: hex(ink), rect,
+      photo: cv.toDataURL('image/jpeg', 0.75), raw, color: hex(bg), ink: hex(ink), rect,
       logo: cutLogo(cv, bg, rect)
     };
   }
@@ -251,5 +376,15 @@
     return h > w * 1.15 ? { v: logo, h: turn(false) } : { v: turn(true), h: logo };
   }
 
-  root.CardPhoto = { analyse, recut, logoAt, autoLogo, orientations, enhancePhoto, RATIO };
+  // For photos saved before corner finding: cut the card out again if a card is found; else null
+  async function refine(src) {
+    const img = await loadImage(src), iw = img.naturalWidth, ih = img.naturalHeight;
+    const q = findQuad(img, iw, ih);
+    if (!q) return null;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; warp(img, iw, ih, q, cv);
+    const bg = palette(cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data)[0].slice(0, 3);
+    return { photo: cv.toDataURL('image/jpeg', 0.8), bg: hex(bg) };
+  }
+
+  root.CardPhoto = { analyse, recut, logoAt, autoLogo, orientations, enhancePhoto, refine, RATIO };
 })(this);

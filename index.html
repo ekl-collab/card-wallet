@@ -155,6 +155,9 @@ textarea.field{min-height:70px;resize:vertical}
 .more summary::before{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);margin-right:12px;transition:transform .2s}
 .more[open] summary::before{transform:rotate(45deg)}
 .more .kv{margin-top:0}
+.face .bot.pill{align-self:stretch;margin-top:auto;background:rgba(0,0,0,.42);border-radius:10px;padding:6px 10px;align-items:center}
+.face .bot.pill .cat,.face .bot.pill .num{font-size:12px;text-shadow:none}
+.face.photo::before{background:none!important}
 .hidden{display:none!important}
 </style>
 </head>
@@ -226,6 +229,7 @@ textarea.field{min-height:70px;resize:vertical}
       <div class="row" style="margin-top:10px"><button type="button" class="btn" id="autoLogo">Find logo</button><button type="button" class="btn" id="noLogo">No logo</button></div>
     </div>
     <label class="check hidden" id="fPhotoFaceRow"><input type="checkbox" id="fPhotoFace"> Show my photo as the card instead</label>
+    <label class="check hidden" id="fTouchRow"><input type="checkbox" id="fTouch" checked> Clean up the photo automatically (cut out, straighten, even out light)</label>
     <p class="note">Take the photo of the card front, filling the screen with the card. Without a photo, the logo comes from the shop's website.</p>
     <fieldset class="acct">
       <legend>Online account (optional)</legend>
@@ -304,10 +308,10 @@ textarea.field{min-height:70px;resize:vertical}
 
 <div class="toast" id="toast" role="status"><span id="toastTxt"></span><button id="toastUndo" class="hidden">Undo</button></div>
 
-<script src="detect.js?v=18"></script>
-<script src="cardphoto.js?v=18"></script>
+<script src="detect.js?v=20"></script>
+<script src="cardphoto.js?v=20"></script>
 <script src="lib/bwip-js.min.js"></script>
 <script src="lib/html5-qrcode.min.js"></script>
-<script src="app.js?v=18"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>
