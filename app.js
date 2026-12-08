@@ -263,12 +263,16 @@ function draw() {
 function settleTo(idx, v0) {
   if (!wave) return;
   wave.target = Math.max(0, Math.min(wave.n - 1, idx)); wave.v = v0 || 0;
+  // Coming back from past an end, or flung into one: a softer, slower spring with a gentle settle
+  const atEnd = wave.target === 0 || wave.target === wave.n - 1;
+  const soft = wave.p < 0 || wave.p > wave.n - 1 || (atEnd && Math.abs(wave.v) > 3);
+  const K = soft ? 75 : W8.k, C = soft ? 15 : W8.c;
   let last = performance.now();
   cancelAnimationFrame(raf);
   const step = (now) => {
     if (!wave) return;
     const dt = Math.min(0.032, Math.max(0.001, (now - last) / 1000)); last = now;
-    const a = W8.k * (wave.target - wave.p) - W8.c * wave.v;
+    const a = K * (wave.target - wave.p) - C * wave.v;
     wave.v += a * dt; wave.p += wave.v * dt;
     draw();
     if (Math.abs(wave.target - wave.p) < 0.001 && Math.abs(wave.v) < 0.01) { wave.p = wave.target; wave.v = 0; draw(); return; }
@@ -291,8 +295,8 @@ function settleTo(idx, v0) {
     if (!drag.moved) return;
     let p = drag.p0 - dy / STEP;
     // resistance past the ends
-    if (p < 0) p = -(1 - 1 / (1 - p * 0.9)) * 1.6;
-    else if (p > wave.n - 1) { const o = p - (wave.n - 1); p = wave.n - 1 + (1 - 1 / (1 + o * 0.9)) * 1.6; }
+    if (p < 0) p = -(1 - 1 / (1 - p * 0.6)) * 2.2;
+    else if (p > wave.n - 1) { const o = p - (wave.n - 1); p = wave.n - 1 + (1 - 1 / (1 + o * 0.6)) * 2.2; }
     wave.p = p; draw();
     drag.hist.push([performance.now(), p]); if (drag.hist.length > 6) drag.hist.shift();
   });
