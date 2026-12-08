@@ -10,6 +10,10 @@ let current = null;        // card shown full screen
 let scanner = null;
 let lastDeleted = null;
 let needRender = false;
+// Card look for cards made from a photo: 'big' = logo large like the real card, 'tile' = small logo tile and name
+const LOOKKEY = 'cardwallet.look';
+let look = 'big';
+try { look = localStorage.getItem(LOOKKEY) === 'tile' ? 'tile' : 'big'; } catch (e) {}
 
 /* ---------- password vault: AES-GCM, key from the passcode (PBKDF2) ---------- */
 const VKEY = 'cardwallet.vault.v1';
@@ -140,7 +144,9 @@ function faceHTML(c, tag) {
   let top;
   if (cut) {
     // Logo cut from the photo of the real card, sitting straight on the card colour like the original
-    top = `<div class="top"><div class="lg cut" style="background:${okColour(c.photoBg) ? c.photoBg : 'var(--c)'}"><img src="${c.logoImg}" alt="${letter}"></div><div class="nm">${esc(c.name || 'New card')}</div></div>`;
+    top = look === 'big'
+      ? `<div class="top big"><img class="cutlogo" src="${c.logoImg}" alt="${esc(c.name)}"></div>`
+      : `<div class="top"><div class="lg cut" style="background:${okColour(c.photoBg) ? c.photoBg : 'var(--c)'}"><img src="${c.logoImg}" alt="${letter}"></div><div class="nm">${esc(c.name || 'New card')}</div></div>`;
   } else {
     const srcs = logoSrcs(logoDomains(c));
     const logo = srcs.length ? `<img alt="${letter}" data-srcs='${esc(JSON.stringify(srcs))}' referrerpolicy="no-referrer" decoding="async">` : letter;
@@ -150,7 +156,7 @@ function faceHTML(c, tag) {
   return `<${tag || 'div'} class="face${photo ? ' photo' : ''}${cut ? ' cut' : ''}" style="${style}"${tag === 'button' ? ` data-id="${esc(c.id)}" aria-label="${esc(c.name)}"` : ''}>
     ${c.fav ? '<span class="fav">Opens first</span>' : ''}
     ${top}
-    <div class="bot"><div><div class="cat">${esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
+    <div class="bot"><div><div class="cat">${cut && look === 'big' ? esc(c.name) : esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
     <div class="num">${esc(lastDigits(c))}</div></div></${tag || 'div'}>`;
 }
 
@@ -606,6 +612,13 @@ $('toastUndo').addEventListener('click', () => {
 });
 
 /* ---------- backup ---------- */
+function setLook(v) {
+  look = v; try { localStorage.setItem(LOOKKEY, v); } catch (e) {}
+  document.querySelectorAll('[data-look]').forEach((b) => b.setAttribute('aria-selected', b.dataset.look === v));
+  render(); if (draft) updateFace();
+}
+document.querySelectorAll('[data-look]').forEach((b) => b.addEventListener('click', () => setLook(b.dataset.look)));
+document.querySelectorAll('[data-look]').forEach((b) => b.setAttribute('aria-selected', b.dataset.look === look));
 $('menuBtn').addEventListener('click', () => { $('bkMsg').textContent = cards.length + ' cards on this phone.'; open('menuSheet'); });
 const backupText = () => JSON.stringify({ app: 'cardwallet', version: 2, saved: new Date().toISOString(), vault: vaultMeta(), cards });
 $('copyBk').addEventListener('click', async () => {
