@@ -1,5 +1,5 @@
 // Keeps the app working offline at the till: caches every file on install.
-const CACHE = 'cardwallet-v10';
+const CACHE = 'cardwallet-v11';
 const FILES = ['./', 'index.html', 'app.js', 'detect.js', 'cardphoto.js', 'lib/bwip-js.min.js', 'lib/html5-qrcode.min.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });

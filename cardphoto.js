@@ -73,7 +73,7 @@
         for (let y = Math.floor(gy * ch); y < (gy + 1) * ch; y += 2) for (let x = Math.floor(gx * cw); x < (gx + 1) * cw; x += 2) {
           const i = (y * W + x) * 4; n++; if (dist([data[i], data[i + 1], data[i + 2]], bg) > 70) hit++;
         }
-        const edge = gx < 1 || gy < 1 || gx >= GX - 1 || gy >= GY - 1;
+        const edge = gx < 2 || gy < 2 || gx >= GX - 2 || gy >= GY - 2;
         ink.push(!edge && hit / n > 0.1);
       }
     }
@@ -103,7 +103,7 @@
     let best = null, bestScore = 0;
     for (const g of groups) {
       const w = g.x1 - g.x0 + 1, h = g.y1 - g.y0 + 1, cy = (g.y0 + g.y1) / 2 / GY;
-      if (g.n < 4 || w > GX * 0.92) continue;                 // specks, or full-width patterns
+      if (g.n < 4 || w > GX * 0.8 || h > GY * 0.7) continue;   // specks, or card edges / background, not a logo
       let score = g.n * (cy < 0.55 ? 1.6 : 1);                 // logos usually sit high
       if (g.y1 / GY > 0.72 && w / h > 3) score *= 0.3;          // a barcode strip at the bottom
       if (score > bestScore) { bestScore = score; best = g; }
@@ -130,7 +130,7 @@
 
   async function analyse(src, framed) {
     const img = await loadImage(src);
-    const cv = toCardCanvas(img, framed ? false : undefined);
+    const cv = toCardCanvas(img);
     const data = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
     const pal = palette(data);
     const bg = pal[0].slice(0, 3);
