@@ -171,5 +171,18 @@
     return findLogo(cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data, rgb(colour));
   }
 
-  root.CardPhoto = { analyse, recut, logoAt, autoLogo, RATIO };
+  // Both orientations of a logo from one photo: vertical (reads top to bottom, like the first
+  // version of the app made from upright photos) and horizontal
+  async function orientations(logo) {
+    const img = await loadImage(logo), w = img.naturalWidth, h = img.naturalHeight;
+    const turn = (cw) => {
+      const c = document.createElement('canvas'); c.width = h; c.height = w;
+      const g = c.getContext('2d');
+      if (cw) { g.translate(h, 0); g.rotate(Math.PI / 2); } else { g.translate(0, w); g.rotate(-Math.PI / 2); }
+      g.drawImage(img, 0, 0); return c.toDataURL('image/png');
+    };
+    return h > w * 1.15 ? { v: logo, h: turn(false) } : { v: turn(true), h: logo };
+  }
+
+  root.CardPhoto = { analyse, recut, logoAt, autoLogo, orientations, RATIO };
 })(this);

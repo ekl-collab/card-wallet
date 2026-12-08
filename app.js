@@ -136,6 +136,16 @@ function lastDigits(c) {
   return t.length > 8 ? '•••• ' + t.slice(-4) : t;
 }
 const okColour = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
+// Make the vertical and horizontal versions of a photo logo once, then redraw
+const orientBusy = new Set();
+function queueOrient(c) {
+  if (!window.CardPhoto || orientBusy.has(c.logoImg)) return;
+  const src = c.logoImg; orientBusy.add(src);
+  CardPhoto.orientations(src).then((o) => {
+    for (const x of [...cards, draft].filter(Boolean)) if (x.logoImg === src) { x.logoV = o.v; x.logoH = o.h; }
+    save(); render(); if (draft && draft.logoImg === src) updateFace();
+  }).catch(() => {}).finally(() => orientBusy.delete(src));
+}
 function faceHTML(c, tag) {
   const letter = esc((c.name || '?').trim().charAt(0).toUpperCase());
   const okImg = (u, t) => typeof u === 'string' && new RegExp('^data:image/(' + t + ');base64,').test(u);
@@ -144,7 +154,9 @@ function faceHTML(c, tag) {
   let top;
   if (cut) {
     // Logo cut from the photo of the real card, sitting straight on the card colour like the original
-    top = `<div class="top logo-${look}"><img class="cutlogo" src="${c.logoImg}" alt="${esc(c.name)}"></div>`;
+    const src = look === 'small' ? (okImg(c.logoV, 'png') ? c.logoV : c.logoImg) : (okImg(c.logoH, 'png') ? c.logoH : c.logoImg);
+    if (!c.logoV || !c.logoH) queueOrient(c);
+    top = `<div class="top logo-${look}"><img class="cutlogo" src="${src}" alt="${esc(c.name)}"></div>`;
   } else {
     const srcs = logoSrcs(logoDomains(c));
     const logo = srcs.length ? `<img alt="${letter}" data-srcs='${esc(JSON.stringify(srcs))}' referrerpolicy="no-referrer" decoding="async">` : letter;
@@ -483,7 +495,7 @@ async function applyCardPhoto(file, framed) {
     const a = await CardPhoto.analyse(url, framed);
     if (draft !== d) return;
     if (!d.photo) d.colorBefore = d.color;
-    Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, photoFace: false });
+    Object.assign(d, { photo: a.photo, photoBg: a.color, color: a.color, ink: a.ink, logoRect: a.rect, logoImg: a.logo, logoV: '', logoH: '', photoFace: false });
     $('photoState').textContent = 'Done. Check the logo below.';
   } catch (e) { $('photoState').textContent = 'Could not read that photo.'; }
   finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); }
@@ -519,7 +531,7 @@ $('shutter').addEventListener('click', () => {
   applyCardPhoto(cv.toDataURL('image/jpeg', 0.9), true);
 });
 $('facePhotoDel').addEventListener('click', () => {
-  ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'photoFace'].forEach((k) => delete draft[k]);
+  ['photo', 'photoBg', 'ink', 'logoRect', 'logoImg', 'logoV', 'logoH', 'photoFace'].forEach((k) => delete draft[k]);
   if (draft.colorBefore) draft.color = draft.colorBefore; delete draft.colorBefore;
   $('photoState').textContent = ''; swatches(); updateFace(); showCropper();
 });
@@ -544,7 +556,7 @@ function placeBox() {
   const DEF = { x: 0.06, y: 0.08, w: 0.45, h: 0.3 }, MIN = 0.06;
   const recutNow = async () => {
     const d = draft;
-    try { d.logoImg = await CardPhoto.recut(d.photo, d.photoBg, d.logoRect); } catch (e) {}
+    try { d.logoImg = await CardPhoto.recut(d.photo, d.photoBg, d.logoRect); d.logoV = d.logoH = ''; } catch (e) {}
     if (draft === d) updateFace();
   };
   $('cropWrap').addEventListener('pointerdown', (e) => {
@@ -585,7 +597,7 @@ function placeBox() {
     const d = draft; try { d.logoRect = await CardPhoto.autoLogo(d.photo, d.photoBg); } catch (e) { return; }
     if (draft === d) { placeBox(); recutNow(); }
   });
-  $('noLogo').addEventListener('click', () => { delete draft.logoImg; updateFace(); toast('The card will show its name and the website logo'); });
+  $('noLogo').addEventListener('click', () => { delete draft.logoImg; delete draft.logoV; delete draft.logoH; updateFace(); toast('The card will show its name and the website logo'); });
 }
 ['fText', 'fFmt'].forEach((id) => $(id).addEventListener('input', updatePreview));
 $('revBack').addEventListener('click', () => {
