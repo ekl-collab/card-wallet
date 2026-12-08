@@ -140,7 +140,7 @@ function faceHTML(c, tag) {
   let top;
   if (cut) {
     // Logo cut from the photo of the real card, sitting straight on the card colour like the original
-    top = `<div class="top"><img class="cutlogo" src="${c.logoImg}" alt="${esc(c.name)}"></div>`;
+    top = `<div class="top"><div class="lg cut" style="background:${okColour(c.photoBg) ? c.photoBg : 'var(--c)'}"><img src="${c.logoImg}" alt="${letter}"></div><div class="nm">${esc(c.name || 'New card')}</div></div>`;
   } else {
     const srcs = logoSrcs(logoDomains(c));
     const logo = srcs.length ? `<img alt="${letter}" data-srcs='${esc(JSON.stringify(srcs))}' referrerpolicy="no-referrer" decoding="async">` : letter;
@@ -150,7 +150,7 @@ function faceHTML(c, tag) {
   return `<${tag || 'div'} class="face${photo ? ' photo' : ''}${cut ? ' cut' : ''}" style="${style}"${tag === 'button' ? ` data-id="${esc(c.id)}" aria-label="${esc(c.name)}"` : ''}>
     ${c.fav ? '<span class="fav">Opens first</span>' : ''}
     ${top}
-    <div class="bot"><div><div class="cat">${cut ? esc(c.name) : esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
+    <div class="bot"><div><div class="cat">${esc(Detect.CATEGORIES[c.category] || 'Code')}</div></div>
     <div class="num">${esc(lastDigits(c))}</div></div></${tag || 'div'}>`;
 }
 
@@ -227,7 +227,7 @@ function positionWave() {
   const shift = Math.min(f, 5) * TOP - yF;
   slots.forEach((sl, i) => {
     const depth = Math.max(0, Math.min(5, f - i));          // how deep in the top pile
-    sl.style.transform = `translate3d(0,${Math.max(0, raw[i] + shift).toFixed(1)}px,0) scale(${(1 - depth * 0.025).toFixed(3)})`;
+    sl.style.transform = `translate3d(0,${Math.max(Math.max(0, Math.min(f, 5) - (f - i)) * TOP, raw[i] + shift).toFixed(1)}px,0) scale(${(1 - depth * 0.025).toFixed(3)})`;
     sl.firstElementChild.style.filter = depth > 0.05 ? `brightness(${(1 - depth * 0.07).toFixed(3)})` : '';
   });
 }
